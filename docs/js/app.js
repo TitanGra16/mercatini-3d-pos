@@ -7,13 +7,18 @@ import {
   extractProductCode,
   computeSaleTotal,
   computeCartTotals,
+  encodeTeamPairingPayload,
   getMaxPurchasableQty,
   todayIsoLocal
 } from './store.js';
 import { createApiClient, isValidAppsScriptUrl } from './api.js';
 import { DEMO_DATASET } from './demo-data.js';
+import { buildQrSvg } from './labels.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
+const AUTO_REFRESH_INTERVAL_MS = 45000;
+const RESUME_REFRESH_MIN_AGE_MS = 20000;
+const TEAM_QR_TTL_SEC = 60;
 
 const store = createStore();
 const api = createApiClient();
@@ -28,6 +33,9 @@ const uiState = {
   searchQuery: '',
   isSyncing: false,
   isRecording: false,
+  isBackgroundRefreshing: false,
+  lastCatalogCheckAt: 0,
+  teamQrTimerId: null,
   scannerController: null,
   demoMode: false,
   demoScanIndex: 0
@@ -130,8 +138,41 @@ function switchView(viewName) {
   if (viewName !== 'pos' && uiState.scannerController) {
     uiState.scannerController.stop().catch(() => {});
   }
+  if (viewName !== 'settings') {
+    hideTeamQr();
+  }
   if (viewName === 'history') renderHistory();
   if (viewName === 'settings') renderSettings();
+}
+
+function renderAutoSyncIndicator() {
+  const pill = $('catalog-sync-pill');
+  if (!pill) return;
+  const settings = store.getSettings();
+  const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+
+  if (uiState.demoMode || !configured || !settings.autoRefreshEnabled) {
+    pill.classList.add('hidden');
+    pill.classList.remove('is-refreshing');
+    return;
+  }
+
+  pill.classList.remove('hidden');
+  pill.classList.toggle('is-refreshing', uiState.isBackgroundRefreshing);
+  if (uiState.isBackgroundRefreshing) {
+    pill.textContent = 'Sync...';
+    return;
+  }
+
+  const lastIso = store.getCatalogState().lastSync;
+  if (lastIso) {
+    const d = new Date(lastIso);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    pill.textContent = `Live ${hh}:${mm}`;
+  } else {
+    pill.textContent = 'Live 45s';
+  }
 }
 
 function renderNetworkStatus() {
@@ -195,8 +236,11 @@ function renderHeaderAndMarkets() {
   }
 
   select.value = settings.activeMarket || '';
-  $('header-market').textContent = settings.activeMarket
-    ? `Mercatino: ${settings.activeMarket}`
+  const headerParts = [];
+  if (settings.activeMarket) headerParts.push(settings.activeMarket);
+  if (settings.operatorName) headerParts.push(`Op: ${settings.operatorName}`);
+  $('header-market').textContent = headerParts.length > 0
+    ? headerParts.join(' · ')
     : "L'arte di creare emozioni";
 
   const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
@@ -210,6 +254,7 @@ function renderHeaderAndMarkets() {
 
   $('demo-banner').classList.toggle('hidden', !uiState.demoMode);
   $('setup-banner').classList.toggle('hidden', configured || uiState.demoMode);
+  renderAutoSyncIndicator();
 }
 
 function ensureMarketSelected() {
@@ -995,12 +1040,14 @@ async function handleRecordSale(paymentMethod) {
   });
 }
 
-async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1 } = {}) {
+async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, silentAutoSync = false } = {}) {
   if (uiState.isSyncing) return;
   const settings = store.getSettings();
   const queue = store.getPendingQueue();
   if (queue.length === 0) {
-    showToast('Nessuna vendita in coda da sincronizzare.');
+    if (!silentAutoSync) {
+      showToast('Nessuna vendita in coda da sincronizzare.');
+    }
     return;
   }
 
@@ -1015,7 +1062,9 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1 } =
   }
 
   if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
-    showToast('Configura URL Apps Script e PIN nelle Impostazioni.', 'error');
+    if (!silentAutoSync) {
+      showToast('Configura URL Apps Script e PIN nelle Impostazioni.', 'error');
+    }
     return;
   }
 
@@ -1035,6 +1084,7 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1 } =
       products: res.products,
       recentSales: res.recentSales
     });
+    uiState.lastCatalogCheckAt = Date.now();
 
     if (rejectedErrors.length > 0) {
       triggerFeedback('error');
@@ -1046,13 +1096,16 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1 } =
       showToast(msg, 'success');
     }
   } catch (err) {
-    showToast(`Offline / errore invio: vendite salvate in coda locale. (${err.message})`, 'error');
+    if (!silentAutoSync) {
+      showToast(`Offline / errore invio: vendite salvate in coda locale. (${err.message})`, 'error');
+    }
   } finally {
     uiState.isSyncing = false;
     renderPendingBadges();
     renderCatalog();
     renderActiveSaleCard();
     renderCartCard();
+    renderAutoSyncIndicator();
     if (uiState.activeView === 'history') renderHistory();
   }
 }
@@ -1085,10 +1138,12 @@ async function refreshBootstrap({ showFeedback = true } = {}) {
       recentSales: data.recentSales,
       spreadsheetName: data.spreadsheetName
     });
+    uiState.lastCatalogCheckAt = Date.now();
     renderHeaderAndMarkets();
     renderCatalog();
     renderActiveSaleCard();
     renderCartCard();
+    renderAutoSyncIndicator();
     if (uiState.activeView === 'history') renderHistory();
     if (uiState.activeView === 'settings') renderSettings();
     if (showFeedback) {
@@ -1101,6 +1156,132 @@ async function refreshBootstrap({ showFeedback = true } = {}) {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+/**
+ * Polling leggero e silenzioso in background per sincronizzare le giacenze tra 3-4 telefoni.
+ * Non interrompe mai la selezione corrente o il carrello e salta se c'è un invio in corso.
+ */
+async function runBackgroundStockRefresh() {
+  if (uiState.demoMode || !navigator.onLine) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (uiState.isSyncing || uiState.isRecording || uiState.isBackgroundRefreshing) return;
+
+  const settings = store.getSettings();
+  if (!settings.autoRefreshEnabled) return;
+  if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) return;
+
+  // Se ci sono vendite offline in coda e la rete è tornata, le invia e riceve già le giacenze fresche
+  if (store.getPendingQueue().length > 0) {
+    await syncPendingSales({ silentAutoSync: true });
+    return;
+  }
+
+  uiState.isBackgroundRefreshing = true;
+  renderAutoSyncIndicator();
+  try {
+    const data = await api.fetchBootstrap(settings.apiUrl, settings.pin);
+    // Guardia di concorrenza: se durante la richiesta è partita una vendita locale, non sovrascrivere
+    if (uiState.isSyncing || store.getPendingQueue().length > 0) return;
+
+    store.saveCatalogState({
+      products: data.products,
+      markets: data.markets,
+      paymentMethods: data.paymentMethods,
+      recentSales: data.recentSales,
+      spreadsheetName: data.spreadsheetName
+    });
+    uiState.lastCatalogCheckAt = Date.now();
+
+    renderHeaderAndMarkets();
+    renderCatalog();
+    renderActiveSaleCard();
+    renderCartCard();
+    if (uiState.activeView === 'history') renderHistory();
+    if (uiState.activeView === 'settings') renderSettings();
+  } catch (_) {
+    // Silenzioso in background per non disturbare l'operatore in caso di micro-cali di segnale
+  } finally {
+    uiState.isBackgroundRefreshing = false;
+    renderAutoSyncIndicator();
+  }
+}
+
+function hideTeamQr() {
+  if (uiState.teamQrTimerId) {
+    clearInterval(uiState.teamQrTimerId);
+    uiState.teamQrTimerId = null;
+  }
+  const drawer = $('team-qr-drawer');
+  const wrap = $('team-qr-svg-wrap');
+  if (wrap) clearNode(wrap);
+  if (drawer) drawer.classList.add('hidden');
+}
+
+function showTeamQr() {
+  const settings = store.getSettings();
+  const apiUrl = ($('input-api-url') && $('input-api-url').value.trim()) || settings.apiUrl;
+  const pin = ($('input-api-pin') && $('input-api-pin').value.trim()) || settings.pin;
+
+  if (!isValidAppsScriptUrl(apiUrl) || !pin) {
+    showToast('Salva prima URL Apps Script e PIN su questo telefono.', 'error');
+    triggerFeedback('error');
+    return;
+  }
+
+  let payload;
+  try {
+    payload = encodeTeamPairingPayload({
+      apiUrl,
+      pin,
+      activeMarket: settings.activeMarket
+    });
+  } catch (err) {
+    showToast(err.message || 'Configurazione non valida per il QR.', 'error');
+    return;
+  }
+
+  hideTeamQr();
+  const wrap = $('team-qr-svg-wrap');
+  const drawer = $('team-qr-drawer');
+  const timerEl = $('team-qr-timer');
+  if (!wrap || !drawer) return;
+
+  try {
+    const svg = buildQrSvg(payload);
+    wrap.appendChild(svg);
+  } catch (err) {
+    showToast('Generatore QR in caricamento, riprova tra un istante.', 'error');
+    return;
+  }
+
+  drawer.classList.remove('hidden');
+  let remainingSec = TEAM_QR_TTL_SEC;
+  if (timerEl) {
+    timerEl.textContent = `Chiusura automatica di sicurezza tra ${remainingSec}s`;
+  }
+
+  uiState.teamQrTimerId = setInterval(() => {
+    remainingSec -= 1;
+    if (remainingSec <= 0) {
+      hideTeamQr();
+    } else if (timerEl) {
+      timerEl.textContent = `Chiusura automatica di sicurezza tra ${remainingSec}s`;
+    }
+  }, 1000);
+}
+
+async function startTeamQrScan() {
+  hideTeamQr();
+  switchView('pos');
+  if (!uiState.scannerController) {
+    showToast('Scanner fotocamera in caricamento, riprova tra un istante.');
+    return;
+  }
+  if (!uiState.scannerController.isRunning()) {
+    await uiState.scannerController.start();
+  }
+  showToast('Inquadra il QR mostrato sul telefono del tuo collega.');
 }
 
 async function handleUndoRemoteSale(sale) {
@@ -1179,7 +1360,7 @@ function renderHistory() {
             el('strong', { text: `${item.code} · ${item.productName || ''}` }),
             el('div', {
               className: 'sale-log-meta',
-              text: `Qtà ${item.qty} · ${item.payment}${total !== null ? ' · ' + formatEur(total) : ''}${item.market ? ' · ' + item.market : ''}`
+              text: `Qtà ${item.qty} · ${item.payment}${total !== null ? ' · ' + formatEur(total) : ''}${item.market ? ' · ' + item.market : ''}${item.note ? ' · ' + item.note : ''}`
             })
           ),
           el('button', {
@@ -1217,7 +1398,7 @@ function renderHistory() {
             el('strong', { text: `${sale.code} · ${sale.name || ''}` }),
             el('div', {
               className: 'sale-log-meta',
-              text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}`
+              text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}${sale.note ? ' · ' + sale.note : ''}`
             })
           ),
           el('button', {
@@ -1236,8 +1417,16 @@ function renderSettings() {
   const settings = store.getSettings();
   const catalog = store.getCatalogState();
 
+  const opInput = $('input-operator-name');
+  if (opInput && document.activeElement !== opInput) {
+    opInput.value = settings.operatorName || '';
+  }
   $('input-api-url').value = settings.apiUrl;
   $('input-api-pin').value = settings.pin;
+  const autoToggle = $('toggle-auto-refresh');
+  if (autoToggle) {
+    autoToggle.checked = settings.autoRefreshEnabled !== false;
+  }
   $('toggle-sound').checked = settings.soundEnabled;
   $('toggle-vibrate').checked = settings.vibrateEnabled;
 
@@ -1256,6 +1445,10 @@ function bindEvents() {
   });
 
   $('btn-open-setup').addEventListener('click', () => switchView('settings'));
+  const bannerPairBtn = $('btn-banner-pair');
+  if (bannerPairBtn) {
+    bannerPairBtn.addEventListener('click', () => startTeamQrScan());
+  }
   $('btn-start-demo').addEventListener('click', () => enableDemoMode({ showFeedback: true }));
   $('btn-exit-demo').addEventListener('click', () => exitDemoMode());
   $('btn-demo-scan').addEventListener('click', () => {
@@ -1429,6 +1622,38 @@ function bindEvents() {
     });
   });
 
+  const opInput = $('input-operator-name');
+  if (opInput) {
+    opInput.addEventListener('input', (e) => {
+      store.saveSettings({ operatorName: e.target.value });
+      renderHeaderAndMarkets();
+    });
+  }
+
+  const autoRefreshToggle = $('toggle-auto-refresh');
+  if (autoRefreshToggle) {
+    autoRefreshToggle.addEventListener('change', (e) => {
+      store.saveSettings({ autoRefreshEnabled: e.target.checked });
+      renderAutoSyncIndicator();
+      if (e.target.checked) {
+        runBackgroundStockRefresh();
+      }
+    });
+  }
+
+  const showTeamQrBtn = $('btn-show-team-qr');
+  if (showTeamQrBtn) {
+    showTeamQrBtn.addEventListener('click', () => showTeamQr());
+  }
+  const hideTeamQrBtn = $('btn-hide-team-qr');
+  if (hideTeamQrBtn) {
+    hideTeamQrBtn.addEventListener('click', () => hideTeamQr());
+  }
+  const scanTeamQrBtn = $('btn-scan-team-qr');
+  if (scanTeamQrBtn) {
+    scanTeamQrBtn.addEventListener('click', () => startTeamQrScan());
+  }
+
   $('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const apiUrl = $('input-api-url').value.trim();
@@ -1447,6 +1672,8 @@ function bindEvents() {
     store.saveSettings({
       apiUrl,
       pin,
+      operatorName: $('input-operator-name') ? $('input-operator-name').value : store.getSettings().operatorName,
+      autoRefreshEnabled: $('toggle-auto-refresh') ? $('toggle-auto-refresh').checked : true,
       soundEnabled: $('toggle-sound').checked,
       vibrateEnabled: $('toggle-vibrate').checked
     });
@@ -1485,18 +1712,28 @@ function bindEvents() {
   window.addEventListener('online', () => {
     renderNetworkStatus();
     if (store.getPendingQueue().length > 0) {
-      showToast('Connessione tornata! Premi "Sincronizza" per inviare la coda.', 'success');
+      showToast('Connessione tornata! Invio automatico della coda in corso...', 'success');
     }
+    runBackgroundStockRefresh();
   });
 
   window.addEventListener('offline', () => {
     renderNetworkStatus();
     showToast('Sei offline: le vendite verranno salvate localmente.');
   });
+
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      Date.now() - uiState.lastCatalogCheckAt >= RESUME_REFRESH_MIN_AGE_MS
+    ) {
+      runBackgroundStockRefresh();
+    }
+  });
 }
 
 /**
- * Permette al modulo scanner.js (Commit successivo) di agganciarsi senza accoppiamento forte.
+ * Permette al modulo scanner.js di agganciarsi senza accoppiamento forte.
  */
 export function registerScannerController(controller) {
   uiState.scannerController = controller;
@@ -1504,6 +1741,49 @@ export function registerScannerController(controller) {
 
 export function onQrCodeDetected(rawText) {
   selectProduct(rawText);
+}
+
+export async function onTeamPairingDetected(pairing) {
+  if (!pairing || !isValidAppsScriptUrl(pairing.apiUrl) || !pairing.pin) {
+    showToast('QR configurazione non valido.', 'error');
+    triggerFeedback('error');
+    return;
+  }
+
+  if (uiState.scannerController && uiState.scannerController.isRunning()) {
+    await uiState.scannerController.stop().catch(() => {});
+  }
+
+  uiState.demoMode = false;
+  try {
+    localStorage.removeItem(DEMO_FLAG_KEY);
+  } catch (_) {}
+
+  const current = store.getSettings();
+  store.saveSettings({
+    apiUrl: pairing.apiUrl,
+    pin: pairing.pin,
+    activeMarket: pairing.activeMarket || current.activeMarket
+  });
+
+  triggerFeedback('ok');
+  renderHeaderAndMarkets();
+  const ok = await refreshBootstrap({ showFeedback: false });
+
+  if (!store.getSettings().operatorName) {
+    switchView('settings');
+    const opInput = $('input-operator-name');
+    if (opInput) opInput.focus();
+    showToast(
+      ok
+        ? 'Foglio collegato via QR! Inserisci il tuo Nome Operatore.'
+        : 'Credenziali importate via QR. Verifica la connessione.',
+      ok ? 'success' : 'error'
+    );
+  } else {
+    switchView('pos');
+    showToast('Telefono collegato e catalogo sincronizzato via QR!', 'success');
+  }
 }
 
 function registerServiceWorker() {
@@ -1520,6 +1800,11 @@ function init() {
   bindEvents();
   registerServiceWorker();
   renderNetworkStatus();
+
+  // Polling leggero periodico (ogni 45s) per sincronizzare le giacenze tra 3-4 operatori
+  setInterval(() => {
+    runBackgroundStockRefresh();
+  }, AUTO_REFRESH_INTERVAL_MS);
 
   const params = new URLSearchParams(window.location.search);
   const settings = store.getSettings();

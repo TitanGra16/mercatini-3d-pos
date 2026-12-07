@@ -1646,3 +1646,98 @@ a:focus-visible {
   flex-wrap: wrap;
 }
 
+/* ==========================================================================
+   Auto-Aggiornamento Giacenze Live & QR Configurazione Team
+   ========================================================================== */
+
+.catalog-head-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sync-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-aqua);
+  border: 1px solid var(--brand-aqua-border);
+  color: var(--brand-deep);
+  font-size: 0.71rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-live-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.sync-live-pill.is-refreshing::before {
+  background: var(--gold);
+  animation: pulseDot 0.9s infinite ease-in-out;
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(1.35);
+  }
+}
+
+.team-qr-drawer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  border: 1.5px solid var(--gold-border);
+  text-align: center;
+}
+
+.team-qr-svg-wrap {
+  width: 210px;
+  height: 210px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+  display: grid;
+  place-items: center;
+}
+
+.team-qr-svg-wrap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.team-qr-caption {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink);
+  max-width: 280px;
+  line-height: 1.35;
+}
+
+.team-qr-timer {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--gold-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+

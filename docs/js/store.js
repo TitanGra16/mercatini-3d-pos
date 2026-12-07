@@ -22,9 +22,83 @@ export const DEFAULT_SETTINGS = {
   apiUrl: '',
   pin: '',
   activeMarket: '',
+  operatorName: '',
+  autoRefreshEnabled: true,
   soundEnabled: true,
   vibrateEnabled: true
 };
+
+const APPS_SCRIPT_EXEC_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+
+export function sanitizeOperatorName(rawName) {
+  return String(rawName || '')
+    .trim()
+    .replace(/[\[\]\r\n]/g, '')
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 32);
+}
+
+export function formatOperatorNote(operatorName, rawNote) {
+  const cleanOp = sanitizeOperatorName(operatorName);
+  const note = String(rawNote || '').trim();
+  if (!cleanOp) return note.slice(0, 250);
+  const tag = `[${cleanOp}]`;
+  if (note.toLowerCase().startsWith(tag.toLowerCase())) {
+    return note.slice(0, 250);
+  }
+  return (note ? `${tag} ${note}` : tag).slice(0, 250);
+}
+
+/**
+ * Codifica in modo sicuro un QR di pairing locale tra colleghi (senza mai esporre PIN in URL pubblici).
+ */
+export function encodeTeamPairingPayload({ apiUrl, pin, activeMarket = '' } = {}) {
+  const cleanUrl = String(apiUrl || '').trim();
+  const cleanPin = String(pin || '').trim();
+  if (!APPS_SCRIPT_EXEC_RE.test(cleanUrl)) {
+    throw new Error('URL Apps Script non valido per generare il QR team.');
+  }
+  if (!cleanPin || cleanPin.length > 64) {
+    throw new Error('PIN non valido per generare il QR team.');
+  }
+  const cleanMarket = String(activeMarket || '')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 80);
+  return JSON.stringify({
+    v: 1,
+    type: 'm3d_pair',
+    u: cleanUrl,
+    p: cleanPin,
+    m: cleanMarket
+  });
+}
+
+/**
+ * Valida e decodifica un QR di pairing scansionato da un collega. Restituisce null se non è un QR di pairing valido.
+ */
+export function parseTeamPairingPayload(rawText) {
+  if (rawText === null || rawText === undefined) return null;
+  const text = String(rawText).trim();
+  if (!text.startsWith('{') || !text.includes('m3d_pair')) return null;
+  try {
+    const obj = JSON.parse(text);
+    if (!obj || typeof obj !== 'object' || obj.type !== 'm3d_pair' || obj.v !== 1) {
+      return null;
+    }
+    const apiUrl = String(obj.u || '').trim();
+    const pin = String(obj.p || '').trim();
+    if (!APPS_SCRIPT_EXEC_RE.test(apiUrl)) return null;
+    if (!pin || pin.length > 64) return null;
+    const activeMarket = String(obj.m || '')
+      .trim()
+      .replace(/^[=+\-@]+/, '')
+      .slice(0, 80);
+    return { apiUrl, pin, activeMarket };
+  } catch (_) {
+    return null;
+  }
+}
 
 export const DEFAULT_CATALOG_STATE = {
   products: [],
@@ -178,6 +252,10 @@ export function createStore(storageBackend) {
     next.apiUrl = String(next.apiUrl || '').trim();
     next.pin = String(next.pin || '').trim();
     next.activeMarket = String(next.activeMarket || '').trim();
+    next.operatorName = sanitizeOperatorName(next.operatorName);
+    next.autoRefreshEnabled = next.autoRefreshEnabled !== undefined
+      ? Boolean(next.autoRefreshEnabled)
+      : true;
     next.soundEnabled = Boolean(next.soundEnabled);
     next.vibrateEnabled = Boolean(next.vibrateEnabled);
     writeJson(STORAGE_KEYS.SETTINGS, next);
@@ -244,6 +322,9 @@ export function createStore(storageBackend) {
     }
 
     const discount = Math.max(0, Math.min(10000, Math.round((Number(saleInput.discount) || 0) * 100) / 100));
+    const operatorName = saleInput.operatorName !== undefined
+      ? saleInput.operatorName
+      : getSettings().operatorName;
 
     const entry = {
       txId: saleInput.txId || generateTxId(),
@@ -255,7 +336,7 @@ export function createStore(storageBackend) {
       qty,
       discount,
       payment: String(saleInput.payment || DEFAULT_PAYMENTS[0]).trim(),
-      note: String(saleInput.note || '').trim(),
+      note: formatOperatorNote(operatorName, saleInput.note),
       createdAt: new Date().toISOString()
     };
 
@@ -486,11 +567,15 @@ export function createStore(storageBackend) {
       }
     }
 
+    const operatorName = options.operatorName !== undefined
+      ? options.operatorName
+      : getSettings().operatorName;
     const queue = getPendingQueue();
     const createdAt = new Date().toISOString();
     const entries = cart.items.map((it, idx) => {
       const rowDiscount = Math.round(((Number(it.discount) || 0) * 100) + extraShareCents[idx]) / 100;
-      const combinedNote = [it.note, cartNote].filter(Boolean).join(' · ').slice(0, 250);
+      const rawCombined = [it.note, cartNote].filter(Boolean).join(' · ');
+      const combinedNote = formatOperatorNote(operatorName, rawCombined);
       return {
         txId: generateTxId(),
         date,

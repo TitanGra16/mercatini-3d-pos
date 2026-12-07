@@ -73,6 +73,7 @@ function initLabelsPage() {
   const summaryEl = document.getElementById('labels-summary');
   const gridEl = document.getElementById('labels-grid');
   const printBtn = document.getElementById('btn-print');
+  if (!gridEl || !catSelect) return;
 
   const categories = [...new Set(products.map((p) => p.category).filter(Boolean))];
   for (const cat of categories) {

@@ -68,11 +68,12 @@
     <div id="setup-banner" class="banner hidden" role="status">
       <div class="banner-copy">
         <strong>Collega il foglio Google</strong>
-        <span>Configura URL Apps Script e PIN, oppure esplora la demo.</span>
+        <span>Inquadra il QR di un collega già attivo, configura URL/PIN o prova la demo.</span>
       </div>
       <div class="banner-actions">
-        <button id="btn-start-demo" type="button" class="btn btn-secondary btn-sm">Prova Demo</button>
-        <button id="btn-open-setup" type="button" class="btn btn-primary btn-sm">Configura</button>
+        <button id="btn-banner-pair" type="button" class="btn btn-primary btn-sm">QR Collega</button>
+        <button id="btn-open-setup" type="button" class="btn btn-secondary btn-sm">Configura</button>
+        <button id="btn-start-demo" type="button" class="btn btn-secondary btn-sm">Demo</button>
       </div>
     </div>
 
@@ -272,7 +273,10 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Catalogo Articoli</h2>
-          <span id="catalog-count" class="count-pill">0 articoli</span>
+          <div class="catalog-head-pills">
+            <span id="catalog-sync-pill" class="sync-live-pill hidden">Live</span>
+            <span id="catalog-count" class="count-pill">0 articoli</span>
+          </div>
         </div>
 
         <div class="search-wrap">
@@ -315,6 +319,43 @@
 
     <!-- VISTA 3: IMPOSTAZIONI -->
     <section id="view-settings" class="view-stack hidden" aria-label="Impostazioni connessione">
+      <!-- Scheda Team & Colleghi -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Lavoro in Team (3–4 persone)</h2>
+            <p class="card-subtitle">Identifica chi vende e collega gli altri telefoni in 2 secondi via QR</p>
+          </div>
+        </div>
+
+        <div class="form-stack">
+          <label class="field-label">
+            Il tuo nome (Operatore)
+            <input
+              id="input-operator-name"
+              type="text"
+              class="text-field"
+              placeholder="Es. Marco, Giulia..."
+              maxlength="32"
+              autocomplete="given-name"
+            >
+            <span class="field-hint">Salvato automaticamente nelle Note sul foglio (es. [Marco]) per sapere chi ha registrato la vendita.</span>
+          </label>
+
+          <div class="action-row">
+            <button id="btn-show-team-qr" type="button" class="btn btn-primary btn-flex">Mostra QR per collega</button>
+            <button id="btn-scan-team-qr" type="button" class="btn btn-secondary btn-flex">Inquadra QR collega</button>
+          </div>
+
+          <div id="team-qr-drawer" class="team-qr-drawer hidden">
+            <div id="team-qr-svg-wrap" class="team-qr-svg-wrap"></div>
+            <p class="team-qr-caption">Fai inquadrare questo QR dalla fotocamera dell'app sul telefono del collega.</p>
+            <span id="team-qr-timer" class="team-qr-timer">Chiusura automatica tra 60s</span>
+            <button id="btn-hide-team-qr" type="button" class="btn btn-secondary btn-sm">Nascondi QR</button>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <div>
@@ -352,6 +393,10 @@
           </label>
 
           <div class="toggle-group">
+            <div class="toggle-row">
+              <span>Auto-aggiornamento giacenze (ogni 45s)</span>
+              <input id="toggle-auto-refresh" type="checkbox" checked>
+            </div>
             <div class="toggle-row">
               <span>Feedback sonoro alla scansione</span>
               <input id="toggle-sound" type="checkbox" checked>
@@ -414,6 +459,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script defer src="./vendor/qrcode.js"></script>
   <script defer src="./vendor/html5-qrcode.min.js"></script>
   <script type="module" src="./js/app.js"></script>
   <script type="module" src="./js/scanner.js"></script>

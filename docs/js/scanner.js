@@ -1,7 +1,7 @@
 /**
  * Modulo Scanner QR live basato su html5-qrcode (vendored localmente per uso offline).
  */
-import { extractProductCode } from './store.js';
+import { extractProductCode, parseTeamPairingPayload } from './store.js';
 
 /**
  * Evita letture duplicate consecutive dello stesso QR mentre il telefono resta fermo sul cartellino.
@@ -32,7 +32,11 @@ export function createScanDebouncer({ cooldownMs = 1600, nowFn = () => Date.now(
 export async function mountScanner() {
   if (typeof document === 'undefined') return null;
 
-  const { registerScannerController, onQrCodeDetected } = await import('./app.js');
+  const {
+    registerScannerController,
+    onQrCodeDetected,
+    onTeamPairingDetected
+  } = await import('./app.js');
 
   const btnToggle = document.getElementById('btn-toggle-scanner');
   const btnLabel = document.getElementById('scanner-btn-label') || btnToggle;
@@ -45,6 +49,7 @@ export async function mountScanner() {
   let html5Qr = null;
   let isRunning = false;
   let torchOn = false;
+  let lastPairTime = 0;
   const debouncer = createScanDebouncer({ cooldownMs: 1600 });
 
   function updateUi(running, message) {
@@ -112,6 +117,19 @@ export async function mountScanner() {
         { facingMode: 'environment' },
         config,
         (decodedText) => {
+          const pairing = parseTeamPairingPayload(decodedText);
+          if (pairing) {
+            const now = Date.now();
+            if (now - lastPairTime >= 3000) {
+              lastPairTime = now;
+              statusText.textContent = 'QR configurazione collega rilevato!';
+              if (typeof onTeamPairingDetected === 'function') {
+                onTeamPairingDetected(pairing);
+              }
+            }
+            return;
+          }
+
           const accepted = debouncer.accept(decodedText);
           if (accepted) {
             statusText.textContent = `Letto: ${accepted}`;

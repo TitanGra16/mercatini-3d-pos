@@ -5,6 +5,9 @@ import {
   extractProductCode,
   computeSaleTotal,
   computeCartTotals,
+  formatOperatorNote,
+  encodeTeamPairingPayload,
+  parseTeamPairingPayload,
   getMaxPurchasableQty
 } from '../docs/js/store.js';
 import { createApiClient, isValidAppsScriptUrl } from '../docs/js/api.js';
@@ -173,6 +176,72 @@ describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ott
     assert.match(html, /id="btn-add-to-cart"/);
     assert.match(js, /async function handleCheckoutCart[\s\S]{0,160}if \(!ensureMarketSelected\(\)\) return;/);
     assert.match(js, /async function handleRecordSale[\s\S]{0,160}if \(!ensureMarketSelected\(\)\) return;/);
+  });
+
+  it('Team multi-operatore: firma automaticamente le note con [Operatore], sanifica tentativi di injection e non duplica il tag', () => {
+    assert.equal(formatOperatorNote('Marco', ''), '[Marco]');
+    assert.equal(formatOperatorNote('Marco', 'Colore verde'), '[Marco] Colore verde');
+    assert.equal(formatOperatorNote('Marco', '[Marco] Colore verde'), '[Marco] Colore verde');
+    assert.equal(formatOperatorNote('=SUM(A1)[Giulia]', 'Regalo'), '[SUM(A1)Giulia] Regalo');
+
+    const store = createStore(createMemoryStorage());
+    store.saveSettings({ operatorName: 'Giulia' });
+    store.saveCatalogState({
+      products: [{ code: '3D-001', name: 'Bradipo', price: 3, produced: 9, sold: 0, remaining: 9, minStock: 4, stockStatus: 'Disponibile' }]
+    });
+
+    const single = store.enqueueSale({ code: '3D-001', qty: 1, payment: 'Contanti', note: 'Fiocco rosso' });
+    assert.equal(single.note, '[Giulia] Fiocco rosso');
+
+    store.addToCart({ code: '3D-001', qty: 2 });
+    const cartEntries = store.checkoutCart({ market: 'Stiffe', payment: 'Satispay' });
+    assert.equal(cartEntries[0].note, '[Giulia]');
+  });
+
+  it('Team QR Pairing DevSecOps: codifica/decodifica solo URL HTTPS Apps Script /exec validi e rifiuta host malevoli o payload alterati', () => {
+    const validUrl = 'https://script.google.com/macros/s/AKfycbTeamDeploy123/exec';
+    const qrPayload = encodeTeamPairingPayload({
+      apiUrl: validUrl,
+      pin: '482910',
+      activeMarket: 'Stiffe'
+    });
+
+    // Non deve mai essere confuso con un codice articolo
+    assert.equal(extractProductCode(qrPayload), '');
+
+    const decoded = parseTeamPairingPayload(qrPayload);
+    assert.deepEqual(decoded, {
+      apiUrl: validUrl,
+      pin: '482910',
+      activeMarket: 'Stiffe'
+    });
+
+    // Rifiuta URL di phishing / esfiltrazione PIN
+    assert.throws(() => encodeTeamPairingPayload({ apiUrl: 'https://evil.example/macros/s/abc/exec', pin: '1234' }));
+    const forged = JSON.stringify({
+      v: 1,
+      type: 'm3d_pair',
+      u: 'https://attacker.example/macros/s/AKfycb123/exec',
+      p: '482910',
+      m: 'Stiffe'
+    });
+    assert.equal(parseTeamPairingPayload(forged), null);
+    assert.equal(parseTeamPairingPayload('3D-001'), null);
+  });
+
+  it('Auto-aggiornamento giacenze e UI Team presenti in index.html e app.js con scadenza automatica QR', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('docs/index.html', 'utf8');
+    const js = fs.readFileSync('docs/js/app.js', 'utf8');
+
+    assert.match(html, /id="input-operator-name"/);
+    assert.match(html, /id="toggle-auto-refresh"/);
+    assert.match(html, /id="btn-show-team-qr"/);
+    assert.match(html, /id="btn-scan-team-qr"/);
+    assert.match(html, /id="catalog-sync-pill"/);
+    assert.match(html, /src="\.\/vendor\/qrcode\.js"/);
+    assert.match(js, /async function runBackgroundStockRefresh\(\)/);
+    assert.match(js, /TEAM_QR_TTL_SEC = 60/);
   });
 });
 
