@@ -69,6 +69,20 @@ function doGet(e) {
       });
     }
 
+    if (needsWorkbookFormulaHealing_(ss)) {
+      const lock = LockService.getScriptLock();
+      if (lock.tryLock(10000)) {
+        try {
+          const healed = healWorkbookFormulas_(ss);
+          if (healed > 0) {
+            SpreadsheetApp.flush();
+          }
+        } finally {
+          lock.releaseLock();
+        }
+      }
+    }
+
     return jsonResponse_({
       ok: true,
       timestamp: new Date().toISOString(),
@@ -251,7 +265,7 @@ function readMarkets_(ss) {
     markets.push({
       row: CONFIG.MERCATINI_START_ROW + i,
       name: name,
-      date: formatDateValue_(values[i][1]),
+      date: formatSpreadsheetDate_(ss, values[i][1]),
       place: String(values[i][2] || '').trim()
     });
   }
@@ -297,7 +311,7 @@ function readRecentSales_(ss, limit) {
 
     sales.push({
       row: CONFIG.VENDITE_START_ROW + i,
-      date: formatDateValue_(row[0]),
+      date: formatSpreadsheetDate_(ss, row[0]),
       market: String(row[1] || '').trim(),
       code: code,
       name: String(row[3] || '').trim(),
@@ -364,6 +378,7 @@ function recordSales_(ss, salesList) {
 
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
     if (freeRows.length === 0) {
+      healSalesSheetFormulas_(ss, sheet);
       totalRow = expandSalesRows_(sheet, totalRow, CONFIG.EXPAND_ROWS_CHUNK);
       freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
       if (freeRows.length === 0) {
@@ -372,7 +387,7 @@ function recordSales_(ss, salesList) {
     }
 
     const targetRow = freeRows.shift();
-    const saleDate = parseLocalDate_(item.date);
+    const saleDate = parseSpreadsheetDate_(ss, item.date);
     const market = sanitizeCellText_(item.market, CONFIG.MAX_MARKET_LEN);
     const payment = normalizePayment_(item.payment, validPayments);
     const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
@@ -382,8 +397,6 @@ function recordSales_(ss, salesList) {
     sheet.getRange(targetRow, 6).setValue(qty);
     sheet.getRange(targetRow, 8).setValue(discount);
     sheet.getRange(targetRow, 12, 1, 2).setValues([[payment, note]]);
-    // Auto-riparazione: se una cella formula (es. D5) conteneva testo fisso, ripristina la formula
-    ensureSalesRowFormulas_(ss, sheet, targetRow);
 
     if (txId) {
       processedSet.add(txId);
@@ -397,10 +410,12 @@ function recordSales_(ss, salesList) {
       discount: discount,
       payment: payment,
       market: market,
-      date: formatDateValue_(saleDate)
+      date: formatSpreadsheetDate_(ss, saleDate)
     });
   }
 
+  // Ripara automaticamente eventuali formule mancanti o in #ERROR! su tutto Registro Vendite
+  healWorkbookFormulas_(ss);
   saveProcessedTxIds_(processedSet);
 
   return {
@@ -438,8 +453,8 @@ function undoSale_(ss, payload) {
   sheet.getRange(rowNum, 6).clearContent();
   sheet.getRange(rowNum, 8).clearContent();
   sheet.getRange(rowNum, 12, 1, 2).clearContent();
-  // Auto-riparazione: se una colonna calcolata (es. D5) aveva testo hardcoded, ripristina la formula così si svuota
-  ensureSalesRowFormulas_(ss, sheet, rowNum);
+  // Auto-riparazione locale-safe su tutto il foglio (incluse celle con testo fisso o #ERROR!)
+  healWorkbookFormulas_(ss);
 
   if (txId) {
     const processedSet = loadProcessedTxIds_();
@@ -476,7 +491,7 @@ function addMarket_(ss, payload) {
         created: false,
         row: CONFIG.MERCATINI_START_ROW + i,
         name: existingName,
-        date: formatDateValue_(existingValues[i][1]),
+        date: formatSpreadsheetDate_(ss, existingValues[i][1]),
         place: String(existingValues[i][2] || '').trim()
       };
     }
@@ -489,17 +504,18 @@ function addMarket_(ss, payload) {
     throw new Error('Nessuna riga libera rimasta nel foglio "' + CONFIG.SHEET_MERCATINI + '".');
   }
 
-  const marketDate = payload.date ? parseLocalDate_(payload.date) : new Date();
+  const marketDate = parseSpreadsheetDate_(ss, payload.date);
   const place = sanitizeCellText_(payload.place, CONFIG.MAX_PLACE_LEN);
 
   // Compila solo A (Nome), B (Data), C (Luogo), lasciando intatte le formule in F..K
   sheet.getRange(firstFreeRow, 1, 1, 3).setValues([[name, marketDate, place]]);
+  healMarketsSheetFormulas_(ss);
 
   return {
     created: true,
     row: firstFreeRow,
     name: name,
-    date: formatDateValue_(marketDate),
+    date: formatSpreadsheetDate_(ss, marketDate),
     place: place
   };
 }
@@ -556,11 +572,10 @@ function expandSalesRows_(sheet, totalRow, count) {
   const formulaCols = [4, 5, 7, 9, 10, 11]; // D, E, G, I, J, K
   for (let c = 0; c < formulaCols.length; c++) {
     const col = formulaCols[c];
-    sheet.getRange(templateRow, col).copyTo(
-      sheet.getRange(anchorRow, col, count, 1),
-      SpreadsheetApp.CopyPasteType.PASTE_NORMAL,
-      false
-    );
+    const src = sheet.getRange(templateRow, col);
+    const dst = sheet.getRange(anchorRow, col, count, 1);
+    src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+    src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
   }
 
   // Copia la convalida dati e il formato di colonna L (Pagamento) e celle di input
@@ -684,27 +699,55 @@ function normalizePayment_(payment, validPayments) {
   return validPayments[0] || CONFIG.DEFAULT_PAYMENT;
 }
 
-function parseLocalDate_(dateInput) {
-  if (dateInput instanceof Date && !isNaN(dateInput.getTime())) {
-    return dateInput;
-  }
-  const str = String(dateInput || '').trim();
-  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoMatch) {
-    return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
-  }
-  const itMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
-  if (itMatch) {
-    return new Date(Number(itMatch[3]), Number(itMatch[2]) - 1, Number(itMatch[1]));
-  }
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+function isDateObject_(val) {
+  return Boolean(val && typeof val.getTime === 'function' && !isNaN(val.getTime()));
 }
 
-function formatDateValue_(val) {
+function getSpreadsheetTimeZone_(ss) {
+  if (ss && typeof ss.getSpreadsheetTimeZone === 'function') {
+    const tz = ss.getSpreadsheetTimeZone();
+    if (tz) return tz;
+  }
+  return Session.getScriptTimeZone() || 'Europe/Rome';
+}
+
+/**
+ * Costruisce una Data corrispondente alla mezzanotte esatta (00:00:00) nel fuso orario
+ * del foglio Google (`ss.getSpreadsheetTimeZone()`), evitando lo slittamento al giorno
+ * precedente (es. 06/12 ore 15:00 invece di 07/12) quando il foglio importato da .xlsx
+ * ha un fuso diverso da quello dello script.
+ */
+function parseSpreadsheetDate_(ss, dateInput) {
+  if (isDateObject_(dateInput)) {
+    return dateInput;
+  }
+  const sheetTz = getSpreadsheetTimeZone_(ss);
+  const str = String(dateInput || '').trim();
+  let ymd = '';
+
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    ymd = isoMatch[1] + '-' + isoMatch[2] + '-' + isoMatch[3];
+  } else {
+    const itMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    if (itMatch) {
+      ymd = itMatch[3] + '-' + itMatch[2] + '-' + itMatch[1];
+    } else {
+      ymd = Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd');
+    }
+  }
+
+  if (typeof Utilities.parseDate === 'function') {
+    return Utilities.parseDate(ymd + ' 00:00:00', sheetTz, 'yyyy-MM-dd HH:mm:ss');
+  }
+  const parts = ymd.split('-');
+  return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+}
+
+function formatSpreadsheetDate_(ss, val) {
   if (!val) return '';
-  if (val instanceof Date && !isNaN(val.getTime())) {
-    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (isDateObject_(val)) {
+    return Utilities.formatDate(val, getSpreadsheetTimeZone_(ss), 'yyyy-MM-dd');
   }
   return String(val).trim();
 }
@@ -802,51 +845,290 @@ function getCatalogEndRow_(ss) {
   return totalRow > CONFIG.CATALOGO_START_ROW ? totalRow - 1 : 125;
 }
 
-/**
- * Verifica che le 6 colonne calcolate (D, E, G, I, J, K) della riga `rowNum`
- * contengano realmente una formula (e non testo fisso inserito a mano, come era successo in D5).
- * Ripristina solo le celle prive di formula senza toccare quelle già integre.
- */
-function ensureSalesRowFormulas_(ss, sheet, rowNum) {
-  const catEnd = getCatalogEndRow_(ss);
-  const r = rowNum;
-  const canonical = {
-    4: '=IF(C' + r + '="","",IFERROR(INDEX(\'Catalogo & Magazzino\'!$B$6:$B$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0)),"Codice non trovato"))',
-    5: '=IF(C' + r + '="","",IFERROR(INDEX(\'Catalogo & Magazzino\'!$C$6:$C$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0)),""))',
-    7: '=IF(C' + r + '="","",IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$J$6:$J$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0))),0))',
-    9: '=IF(C' + r + '="","",N(F' + r + ')*N(G' + r + ')-N(H' + r + '))',
-    10: '=IF(C' + r + '="","",N(F' + r + ')*IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$I$6:$I$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0))),0))',
-    11: '=IF(C' + r + '="","",I' + r + '-J' + r + ')'
-  };
+function getSalesEndRow_(ss) {
+  const salesSheet = ss.getSheetByName(CONFIG.SHEET_VENDITE);
+  if (!salesSheet) return 304;
+  const totalRow = findTotalRow_(salesSheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
+  return totalRow > CONFIG.VENDITE_START_ROW ? totalRow - 1 : 304;
+}
 
-  const currentFormulas = sheet.getRange(r, 1, 1, 11).getFormulas()[0];
-  let repaired = 0;
-  const cols = [4, 5, 7, 9, 10, 11];
-  for (let i = 0; i < cols.length; i++) {
-    const col = cols[i];
-    if (!currentFormulas[col - 1]) {
-      sheet.getRange(r, col).setFormula(canonical[col]);
-      repaired++;
+function isSpreadsheetErrorValue_(val) {
+  if (typeof val !== 'string') return false;
+  const t = val.trim().toUpperCase();
+  return (
+    t === '#ERROR!' ||
+    t === '#REF!' ||
+    t === '#NAME?' ||
+    t === '#VALUE!' ||
+    t === '#N/A' ||
+    t === '#DIV/0!' ||
+    t === '#NUM!'
+  );
+}
+
+/**
+ * Rileva automaticamente il separatore degli argomenti formula del foglio Google:
+ * ";" per impostazioni internazionali con virgola decimale (es. Italia it_IT),
+ * "," per impostazioni anglosassoni (es. en_US).
+ */
+function getFormulaArgSeparator_(ss) {
+  // 1. Ispeziona una formula multi-argomento già presente nel workbook
+  const probes = [
+    [CONFIG.SHEET_CATALOGO, 'I6'],
+    [CONFIG.SHEET_CATALOGO, 'M6'],
+    [CONFIG.SHEET_MERCATINI, 'G5'],
+    [CONFIG.SHEET_VENDITE, 'D7']
+  ];
+  for (let i = 0; i < probes.length; i++) {
+    const sh = ss.getSheetByName(probes[i][0]);
+    if (!sh) continue;
+    const f = String(sh.getRange(probes[i][1]).getFormula() || '');
+    if (!f) continue;
+    const stripped = f.replace(/"[^"]*"/g, '').replace(/'[^']*'/g, '');
+    if (stripped.indexOf(';') !== -1) return ';';
+    if (stripped.indexOf(',') !== -1) return ',';
+  }
+
+  // 2. Fallback su getSpreadsheetLocale()
+  if (ss && typeof ss.getSpreadsheetLocale === 'function') {
+    const locale = String(ss.getSpreadsheetLocale() || '').toLowerCase();
+    if (/^(en|ja|zh|ko|he|ar|th|hi|ms|fil)/.test(locale)) {
+      return ',';
+    }
+    if (locale) {
+      return ';';
     }
   }
+
+  return ';';
+}
+
+function buildCanonicalSalesFormulas_(rowNum, catEnd, sep) {
+  const r = rowNum;
+  return {
+    4: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$B$6:$B$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '"Codice non trovato"))',
+    5: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$C$6:$C$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '""))',
+    7: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$J$6:$J$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
+    9: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*N(G' + r + ')-N(H' + r + '))',
+    10: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$I$6:$I$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
+    11: '=IF(C' + r + '=""' + sep + '""' + sep + 'I' + r + '-J' + r + ')'
+  };
+}
+
+function buildCanonicalMarketsFormulas_(rowNum, salesEnd, sep) {
+  const r = rowNum;
+  return {
+    6: '=IF(A' + r + '=""' + sep + '""' + sep + 'N(D' + r + ')+N(E' + r + '))',
+    7: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$B$5:$B$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$F$5:$F$' + salesEnd + '))',
+    8: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$B$5:$B$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$I$5:$I$' + salesEnd + '))',
+    9: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$B$5:$B$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$J$5:$J$' + salesEnd + '))',
+    10: '=IF(A' + r + '=""' + sep + '""' + sep + 'H' + r + '-I' + r + '-F' + r + ')',
+    11: '=IF(A' + r + '=""' + sep + '""' + sep + 'IFERROR(J' + r + '/H' + r + sep + '0))'
+  };
+}
+
+function needsSheetFormulaHealing_(sheet, startRow, totalLabel, formulaCols) {
+  if (!sheet) return false;
+  const totalRow = findTotalRow_(sheet, startRow, totalLabel);
+  const endRow = totalRow > startRow ? totalRow - 1 : sheet.getLastRow();
+  if (endRow < startRow) return false;
+
+  const minCol = formulaCols[0];
+  const maxCol = formulaCols[formulaCols.length - 1];
+  const numRows = endRow - startRow + 1;
+  const numCols = maxCol - minCol + 1;
+
+  const range = sheet.getRange(startRow, minCol, numRows, numCols);
+  const formulas = range.getFormulas();
+  const values = range.getValues();
+
+  for (let i = 0; i < numRows; i++) {
+    for (let c = 0; c < formulaCols.length; c++) {
+      const offset = formulaCols[c] - minCol;
+      if (!formulas[i][offset] || isSpreadsheetErrorValue_(values[i][offset])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function needsWorkbookFormulaHealing_(ss) {
+  const salesSheet = ss.getSheetByName(CONFIG.SHEET_VENDITE);
+  if (needsSheetFormulaHealing_(salesSheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL, [4, 5, 7, 9, 10, 11])) {
+    return true;
+  }
+  const marketsSheet = ss.getSheetByName(CONFIG.SHEET_MERCATINI);
+  return needsSheetFormulaHealing_(marketsSheet, CONFIG.MERCATINI_START_ROW, CONFIG.MERCATINI_TOTAL_LABEL, [6, 7, 8, 9, 10, 11]);
+}
+
+/**
+ * Ripara tutte le celle formula mancanti o in #ERROR! nel foglio indicato.
+ * Strategia primaria (100% immune alla lingua it_IT / en_US): copia la formula con PASTE_FORMULA
+ * da una riga sana dello stesso foglio (Google Sheets adatta da solo i riferimenti relativi).
+ * Strategia fallback (se tutte le righe fossero state cancellate): usa il separatore locale (";" o ",").
+ */
+function healSheetFormulas_(ss, sheet, startRow, totalLabel, formulaCols, fallbackBuilder) {
+  if (!sheet) return 0;
+  const totalRow = findTotalRow_(sheet, startRow, totalLabel);
+  const endRow = totalRow > startRow ? totalRow - 1 : sheet.getLastRow();
+  if (endRow < startRow) return 0;
+
+  const minCol = formulaCols[0];
+  const maxCol = formulaCols[formulaCols.length - 1];
+  const numRows = endRow - startRow + 1;
+  const numCols = maxCol - minCol + 1;
+
+  const range = sheet.getRange(startRow, minCol, numRows, numCols);
+  const formulas = range.getFormulas();
+  const values = range.getValues();
+
+  // Cerca una riga modello completamente sana (tutte le formule presenti e zero errori #)
+  let healthyRow = -1;
+  for (let i = 0; i < numRows; i++) {
+    let rowOk = true;
+    for (let c = 0; c < formulaCols.length; c++) {
+      const offset = formulaCols[c] - minCol;
+      if (!formulas[i][offset] || isSpreadsheetErrorValue_(values[i][offset])) {
+        rowOk = false;
+        break;
+      }
+    }
+    if (rowOk) {
+      healthyRow = startRow + i;
+      break;
+    }
+  }
+
+  const sep = healthyRow === -1 ? getFormulaArgSeparator_(ss) : null;
+  let repaired = 0;
+
+  for (let i = 0; i < numRows; i++) {
+    const rowNum = startRow + i;
+    let fallbackMap = null;
+    for (let c = 0; c < formulaCols.length; c++) {
+      const col = formulaCols[c];
+      const offset = col - minCol;
+      if (!formulas[i][offset] || isSpreadsheetErrorValue_(values[i][offset])) {
+        const dst = sheet.getRange(rowNum, col);
+        if (healthyRow !== -1) {
+          const src = sheet.getRange(healthyRow, col);
+          src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+          src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+        } else {
+          if (!fallbackMap) fallbackMap = fallbackBuilder(rowNum, sep);
+          dst.setFormula(fallbackMap[col]);
+        }
+        repaired++;
+      }
+    }
+  }
+
   return repaired;
+}
+
+function healSalesSheetFormulas_(ss, salesSheet) {
+  const sheet = salesSheet || ss.getSheetByName(CONFIG.SHEET_VENDITE);
+  const catEnd = getCatalogEndRow_(ss);
+  return healSheetFormulas_(
+    ss,
+    sheet,
+    CONFIG.VENDITE_START_ROW,
+    CONFIG.VENDITE_TOTAL_LABEL,
+    [4, 5, 7, 9, 10, 11],
+    function (rowNum, sep) {
+      return buildCanonicalSalesFormulas_(rowNum, catEnd, sep);
+    }
+  );
+}
+
+function healMarketsSheetFormulas_(ss) {
+  const sheet = ss.getSheetByName(CONFIG.SHEET_MERCATINI);
+  const salesEnd = getSalesEndRow_(ss);
+  return healSheetFormulas_(
+    ss,
+    sheet,
+    CONFIG.MERCATINI_START_ROW,
+    CONFIG.MERCATINI_TOTAL_LABEL,
+    [6, 7, 8, 9, 10, 11],
+    function (rowNum, sep) {
+      return buildCanonicalMarketsFormulas_(rowNum, salesEnd, sep);
+    }
+  );
+}
+
+function healWorkbookFormulas_(ss) {
+  let total = healSalesSheetFormulas_(ss);
+  if (total > 0) {
+    // Ricalcola Registro Vendite prima di controllare Mercatini & Spese,
+    // così gli #ERROR! derivati dai SUMIF spariscono già da soli.
+    SpreadsheetApp.flush();
+  }
+  total += healMarketsSheetFormulas_(ss);
+  return total;
+}
+
+/**
+ * Corregge eventuali date scritte con orario frazionario (es. 06/12 15:00 invece di 07/12 00:00)
+ * a causa di mismatch tra fuso orario dello script (Europe/Rome) e fuso del file .xlsx importato.
+ */
+function normalizeShiftedDatesInColumn_(ss, sheet, startRow, totalLabel, dateCol) {
+  if (!sheet) return 0;
+  const totalRow = findTotalRow_(sheet, startRow, totalLabel);
+  const endRow = totalRow > startRow ? totalRow - 1 : sheet.getLastRow();
+  if (endRow < startRow) return 0;
+
+  const sheetTz = getSpreadsheetTimeZone_(ss);
+  if (sheetTz === 'Europe/Rome') return 0;
+
+  const numRows = endRow - startRow + 1;
+  const values = sheet.getRange(startRow, dateCol, numRows, 1).getValues();
+  let fixed = 0;
+
+  for (let i = 0; i < numRows; i++) {
+    const val = values[i][0];
+    if (!isDateObject_(val)) continue;
+    const sheetHm = Utilities.formatDate(val, sheetTz, 'HH:mm');
+    const romeHm = Utilities.formatDate(val, 'Europe/Rome', 'HH:mm');
+    if (sheetHm !== '00:00' && romeHm === '00:00') {
+      const intendedYmd = Utilities.formatDate(val, 'Europe/Rome', 'yyyy-MM-dd');
+      const corrected = parseSpreadsheetDate_(ss, intendedYmd);
+      sheet.getRange(startRow + i, dateCol).setValue(corrected);
+      fixed++;
+    }
+  }
+  return fixed;
 }
 
 /**
  * Funzione eseguibile dall'editor Apps Script per controllare e riparare in un colpo solo
- * tutte le formule mancanti in "Registro Vendite" (es. cella D5 con testo fisso).
+ * tutte le formule mancanti o in #ERROR! in "Registro Vendite" e "Mercatini & Spese"
+ * e riallineare eventuali date sfalsate di fuso orario.
  */
 function riparaFormuleRegistroVendite() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
-  const totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
-  const endRow = totalRow > CONFIG.VENDITE_START_ROW ? totalRow - 1 : sheet.getLastRow();
-
-  let totalRepaired = 0;
-  for (let r = CONFIG.VENDITE_START_ROW; r <= endRow; r++) {
-    totalRepaired += ensureSalesRowFormulas_(ss, sheet, r);
-  }
+  const repairedFormulas = healWorkbookFormulas_(ss);
+  const fixedSalesDates = normalizeShiftedDatesInColumn_(
+    ss,
+    ss.getSheetByName(CONFIG.SHEET_VENDITE),
+    CONFIG.VENDITE_START_ROW,
+    CONFIG.VENDITE_TOTAL_LABEL,
+    1
+  );
+  const fixedMarketDates = normalizeShiftedDatesInColumn_(
+    ss,
+    ss.getSheetByName(CONFIG.SHEET_MERCATINI),
+    CONFIG.MERCATINI_START_ROW,
+    CONFIG.MERCATINI_TOTAL_LABEL,
+    2
+  );
   SpreadsheetApp.flush();
-  Logger.log('Controllo completato (righe ' + CONFIG.VENDITE_START_ROW + '..' + endRow + '). Formule ripristinate: ' + totalRepaired);
-  return totalRepaired;
+
+  Logger.log(
+    'Riparazione completata. Formule riparate: ' +
+      repairedFormulas +
+      ' | Date riallineate: ' +
+      (fixedSalesDates + fixedMarketDates)
+  );
+  return repairedFormulas;
 }

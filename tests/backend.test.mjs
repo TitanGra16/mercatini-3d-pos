@@ -247,5 +247,87 @@ describe('Backend Google Apps Script — Test funzionali e integrità foglio', (
     assert.equal(repaired, 2);
     assert.match(vendite.getCellFormula(5, 4), /INDEX\('Catalogo & Magazzino'!\$B\$6:\$B\$125/);
     assert.match(vendite.getCellFormula(7, 7), /INDEX\('Catalogo & Magazzino'!\$J\$6:\$J\$125/);
+    assert.notEqual(vendite.getCellValue(5, 4), '#ERROR!');
+    assert.notEqual(vendite.getCellValue(7, 7), '#ERROR!');
+  });
+
+  it('Regressione locale it_IT (#ERROR! + riga 6 cancellata): doGet bootstrap auto-ripara sia #ERROR! che righe svuotate usando punto e virgola', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN, salesRows: 10, locale: 'it_IT' });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    // Simula lo stato reale del foglio: riga 5 con formule US (virgole -> #ERROR! in it_IT)
+    for (const col of [4, 5, 7, 9, 10, 11]) {
+      vendite.setCellFormula(5, col, '=IF(C5="","",I5-J5)');
+      assert.equal(vendite.getCellValue(5, col), '#ERROR!');
+    }
+    vendite.setCellValue(5, 2, 'Stiffe');
+    vendite.setCellValue(5, 3, '3D-001');
+    vendite.setCellValue(5, 6, 1);
+
+    // E riga 6 cancellata a mano (tutte le formule assenti)
+    for (const col of [4, 5, 7, 9, 10, 11]) {
+      vendite.clearCellValue(6, col);
+      assert.equal(vendite.getCellFormula(6, col), null);
+    }
+
+    // Basta una chiamata bootstrap (es. pulsante "Aggiorna" nella PWA) per auto-guarire tutto!
+    const res = env.callGet({ pin: VALID_PIN });
+    assert.equal(res.ok, true);
+    assert.equal(res.recentSales.length, 1);
+    assert.equal(res.recentSales[0].code, '3D-001');
+    assert.equal(res.recentSales[0].name, 'Bradipo Articolato');
+    assert.equal(res.recentSales[0].total, 3);
+
+    for (const r of [5, 6]) {
+      for (const col of [4, 5, 7, 9, 10, 11]) {
+        assert.ok(vendite.getCellFormula(r, col), `Formula mancante in (${r},${col})`);
+        assert.notEqual(vendite.getCellValue(r, col), '#ERROR!', `#ERROR! rimasto in (${r},${col})`);
+      }
+    }
+  });
+
+  it('Fallback locale-aware: anche se TUTTE le righe sono state cancellate, genera formule valide con ";" in it_IT e "," in en_US', () => {
+    for (const locale of ['it_IT', 'en_US']) {
+      const env = createGasTestEnv({ pin: VALID_PIN, salesRows: 4, locale });
+      const vendite = env.sheets.get('Registro Vendite');
+      for (let r = 5; r <= 8; r++) {
+        for (const col of [4, 5, 7, 9, 10, 11]) {
+          vendite.clearCellValue(r, col);
+        }
+      }
+      const repaired = env.context.riparaFormuleRegistroVendite();
+      assert.equal(repaired, 24);
+      assert.equal(vendite.getCellValue(5, 4), 'Bradipo Articolato');
+      assert.notEqual(vendite.getCellValue(5, 9), '#ERROR!');
+    }
+  });
+
+  it('Regressione fuso orario (.xlsx America/Los_Angeles vs script Europe/Rome): non scala mai la data al giorno prima e riallinea le date .625', () => {
+    const env = createGasTestEnv({
+      pin: VALID_PIN,
+      salesRows: 10,
+      locale: 'it_IT',
+      spreadsheetTz: 'America/Los_Angeles',
+      scriptTz: 'Europe/Rome'
+    });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    // 1. Nuova vendita registrata il 2026-12-07: deve restare 2026-12-07 (mai 2026-12-06!)
+    const saleRes = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'tz-1', date: '2026-12-07', market: 'Stiffe', code: '3D-001', qty: 1, payment: 'Contanti' }]
+    });
+    assert.equal(saleRes.ok, true);
+    assert.equal(saleRes.inserted[0].date, '2026-12-07');
+    assert.equal(saleRes.recentSales[0].date, '2026-12-07');
+
+    // 2. Simula una vecchia data corrotta (2026-12-07 00:00 Europe/Rome = 2026-12-06 15:00 PST -> 46362.625)
+    const shiftedDate = new Date('2026-12-06T23:00:00Z'); // mezzanotte CET del 07/12/2026
+    vendite.setCellValue(5, 1, shiftedDate);
+    assert.equal(env.callGet({ pin: VALID_PIN }).recentSales.find((s) => s.row === 5).date, '2026-12-06');
+
+    // Eseguendo riparaFormuleRegistroVendite, la data .625 torna esattamente 2026-12-07!
+    env.context.riparaFormuleRegistroVendite();
+    assert.equal(env.callGet({ pin: VALID_PIN }).recentSales.find((s) => s.row === 5).date, '2026-12-07');
   });
 });

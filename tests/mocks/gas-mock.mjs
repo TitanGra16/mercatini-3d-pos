@@ -82,9 +82,16 @@ class MockRange {
         const srcCol = this.col + (c % this.numCols);
         const dstRow = destRange.row + r;
         const dstCol = destRange.col + c;
-        if (copyPasteType === 'PASTE_NORMAL') {
+        if (copyPasteType === 'PASTE_NORMAL' || copyPasteType === 'PASTE_FORMULA') {
           const f = this.sheet.getCellFormula(srcRow, srcCol);
-          if (f) this.sheet.setCellFormula(dstRow, dstCol, f);
+          if (f) {
+            const deltaRow = dstRow - srcRow;
+            const adjusted = f.replace(/(\$?[A-Z]+)(\$?)(\d+)/g, (m, colPart, rowDollar, rowDigits) => {
+              if (rowDollar === '$') return m;
+              return `${colPart}${Number(rowDigits) + deltaRow}`;
+            });
+            this.sheet.setCellFormula(dstRow, dstCol, adjusted);
+          }
         } else if (copyPasteType === 'PASTE_DATA_VALIDATION') {
           const dv = this.sheet.validations.get(`${srcRow}:${srcCol}`);
           if (dv) this.sheet.validations.set(`${dstRow}:${dstCol}`, dv);
@@ -94,9 +101,21 @@ class MockRange {
   }
 }
 
+function hasInvalidLocaleSeparator(formula, locale) {
+  const stripped = String(formula || '')
+    .replace(/"[^"]*"/g, '""')
+    .replace(/'[^']*'/g, "''");
+  const isDotDecimal = /^(en|ja|zh|ko|he|ar|th|hi|ms|fil)/i.test(String(locale || 'it_IT'));
+  if (!isDotDecimal && stripped.includes(',')) {
+    return true; // In it_IT la virgola non quotata genera #ERROR! (Formula parse error)
+  }
+  return false;
+}
+
 export class MockSheet {
-  constructor(name) {
+  constructor(name, locale = 'it_IT') {
     this.name = name;
+    this.locale = locale;
     this.cells = new Map();       // "r:c" -> value
     this.formulas = new Map();    // "r:c" -> formula string
     this.validations = new Map(); // "r:c" -> validation rule
@@ -131,7 +150,13 @@ export class MockSheet {
   }
 
   setCellFormula(r, c, formula) {
-    this.formulas.set(this.key(r, c), formula);
+    const k = this.key(r, c);
+    this.formulas.set(k, formula);
+    if (hasInvalidLocaleSeparator(formula, this.locale)) {
+      this.cells.set(k, '#ERROR!');
+    } else if (this.cells.get(k) === '#ERROR!') {
+      this.cells.set(k, '');
+    }
     if (r > this.maxRow) this.maxRow = r;
   }
 
@@ -181,11 +206,68 @@ function colToIndex(letters) {
   return n;
 }
 
-export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
+function formatInTz(date, timeZone, fmt) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  if (fmt === 'HH:mm') return `${map.hour}:${map.minute}`;
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function parseInTz(str, timeZone) {
+  const m = String(str).match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}):(\d{2}))?/);
+  if (!m) return new Date(str);
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const hh = Number(m[4] || 0);
+  const mm = Number(m[5] || 0);
+  const ss = Number(m[6] || 0);
+  // Trova l'istante UTC che formattato in `timeZone` corrisponde esattamente a y-mo-d hh:mm:ss
+  const utcGuess = Date.UTC(y, mo - 1, d, hh, mm, ss);
+  const probe = new Date(utcGuess);
+  const tzParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(probe);
+  const tzMap = Object.fromEntries(tzParts.map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(
+    Number(tzMap.year),
+    Number(tzMap.month) - 1,
+    Number(tzMap.day),
+    Number(tzMap.hour),
+    Number(tzMap.minute),
+    Number(tzMap.second)
+  );
+  return new Date(utcGuess - (asUtc - utcGuess));
+}
+
+export function createGasTestEnv({
+  pin = '482910',
+  salesRows = 300,
+  locale = 'it_IT',
+  spreadsheetTz = 'Europe/Rome',
+  scriptTz = 'Europe/Rome'
+} = {}) {
+  const sep = /^(en|ja|zh|ko)/i.test(locale) ? ',' : ';';
   const sheets = new Map();
 
   // 1. Catalogo & Magazzino (righe 6..125, TOTALI a 126)
-  const catalogo = new MockSheet('Catalogo & Magazzino');
+  const catalogo = new MockSheet('Catalogo & Magazzino', locale);
   const sampleProducts = [
     [6, '3D-001', 'Bradipo Articolato', 'Mini Animali Articolati', 'PLA', 'Grigio / Azzurro', 3, 9, 6, 3, 4, 'Ristampare'],
     [7, '3D-002', 'Camaleonte Flexi', 'Mini Animali Articolati', 'PLA', 'Verde', 3, 12, 0, 12, 4, 'Disponibile'],
@@ -198,9 +280,11 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
     catalogo.setCellValue(r, 3, cat);
     catalogo.setCellValue(r, 4, mat);
     catalogo.setCellValue(r, 5, variant);
+    catalogo.setCellFormula(r, 9, `=IF(A${r}=""${sep}""${sep}0.02)`);
     catalogo.setCellValue(r, 10, price);
     catalogo.setCellValue(r, 12, prod);
-    catalogo.setCellValue(r, 13, sold);
+    catalogo.setCellFormula(r, 13, `=IF(A${r}=""${sep}""${sep}SUMIF('Registro Vendite'!$C$5:$C$304${sep}A${r}${sep}'Registro Vendite'!$F$5:$F$304))`);
+    catalogo.cells.set(catalogo.key(r, 13), sold);
     catalogo.setCellValue(r, 14, rem);
     catalogo.setCellValue(r, 15, minS);
     catalogo.setCellValue(r, 16, status);
@@ -209,16 +293,16 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
   sheets.set('Catalogo & Magazzino', catalogo);
 
   // 2. Registro Vendite (righe 5..(5+salesRows-1), TOTALI alla riga successiva)
-  const vendite = new MockSheet('Registro Vendite');
+  const vendite = new MockSheet('Registro Vendite', locale);
   const venditeEndRow = 5 + salesRows - 1;
   const venditeTotalRow = venditeEndRow + 1;
   for (let r = 5; r <= venditeEndRow; r++) {
-    vendite.setCellFormula(r, 4, `=IF(C${r}="","",INDEX(...))`);
-    vendite.setCellFormula(r, 5, `=IF(C${r}="","",INDEX(...))`);
-    vendite.setCellFormula(r, 7, `=IF(C${r}="","",INDEX(...))`);
-    vendite.setCellFormula(r, 9, `=IF(C${r}="","",N(F${r})*N(G${r})-N(H${r}))`);
-    vendite.setCellFormula(r, 10, `=IF(C${r}="","",N(F${r})*INDEX(...))`);
-    vendite.setCellFormula(r, 11, `=IF(C${r}="","",I${r}-J${r})`);
+    vendite.setCellFormula(r, 4, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo & Magazzino'!$B$6:$B$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0)))`);
+    vendite.setCellFormula(r, 5, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo & Magazzino'!$C$6:$C$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0)))`);
+    vendite.setCellFormula(r, 7, `=IF(C${r}=""${sep}""${sep}N(INDEX('Catalogo & Magazzino'!$J$6:$J$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0))))`);
+    vendite.setCellFormula(r, 9, `=IF(C${r}=""${sep}""${sep}N(F${r})*N(G${r})-N(H${r}))`);
+    vendite.setCellFormula(r, 10, `=IF(C${r}=""${sep}""${sep}N(F${r})*0.02)`);
+    vendite.setCellFormula(r, 11, `=IF(C${r}=""${sep}""${sep}I${r}-J${r})`);
     vendite.validations.set(`${r}:12`, "'Costi & Parametri'!$F$6:$F$10");
   }
   // Riga 5 già compilata come nel foglio reale
@@ -230,20 +314,23 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
   sheets.set('Registro Vendite', vendite);
 
   // 3. Mercatini & Spese (righe 5..44, TOTALI MERCATINI a 45)
-  const mercatini = new MockSheet('Mercatini & Spese');
+  const mercatini = new MockSheet('Mercatini & Spese', locale);
   for (let r = 5; r <= 44; r++) {
-    mercatini.setCellFormula(r, 6, `=IF(A${r}="","",N(D${r})+N(E${r}))`);
-    mercatini.setCellFormula(r, 7, `=IF(A${r}="","",SUMIF(...))`);
-    mercatini.setCellFormula(r, 8, `=IF(A${r}="","",SUMIF(...))`);
+    mercatini.setCellFormula(r, 6, `=IF(A${r}=""${sep}""${sep}N(D${r})+N(E${r}))`);
+    mercatini.setCellFormula(r, 7, `=IF(A${r}=""${sep}""${sep}SUMIF('Registro Vendite'!$B$5:$B$304${sep}A${r}${sep}'Registro Vendite'!$F$5:$F$304))`);
+    mercatini.setCellFormula(r, 8, `=IF(A${r}=""${sep}""${sep}SUMIF('Registro Vendite'!$B$5:$B$304${sep}A${r}${sep}'Registro Vendite'!$I$5:$I$304))`);
+    mercatini.setCellFormula(r, 9, `=IF(A${r}=""${sep}""${sep}SUMIF('Registro Vendite'!$B$5:$B$304${sep}A${r}${sep}'Registro Vendite'!$J$5:$J$304))`);
+    mercatini.setCellFormula(r, 10, `=IF(A${r}=""${sep}""${sep}H${r}-I${r}-F${r})`);
+    mercatini.setCellFormula(r, 11, `=IF(A${r}=""${sep}""${sep}IFERROR(J${r}/H${r}${sep}0))`);
   }
   mercatini.setCellValue(5, 1, 'Mercatino Natale 2026');
-  mercatini.setCellValue(5, 2, new Date(2026, 11, 8));
+  mercatini.setCellValue(5, 2, parseInTz('2026-12-08 00:00:00', spreadsheetTz));
   mercatini.setCellValue(5, 3, 'Piazza Duomo');
   mercatini.setCellValue(45, 1, 'TOTALI MERCATINI');
   sheets.set('Mercatini & Spese', mercatini);
 
   // 4. Costi & Parametri (metodi pagamento in F6:F10)
-  const parametri = new MockSheet('Costi & Parametri');
+  const parametri = new MockSheet('Costi & Parametri', locale);
   ['Contanti', 'POS / Carta', 'Satispay', 'Bonifico', 'Altro'].forEach((m, idx) => {
     parametri.setCellValue(6 + idx, 6, m);
   });
@@ -260,10 +347,16 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
 
   // Simula ricalcolo formule di Catalogo & Magazzino e Registro Vendite al flush()
   function recalculateFormulas() {
-    const nameByCode = new Map();
+    const prodByCode = new Map();
     for (let r = 6; r <= 125; r++) {
       const code = String(catalogo.getCellValue(r, 1) || '').trim().toUpperCase();
-      if (code) nameByCode.set(code, String(catalogo.getCellValue(r, 2) || '').trim());
+      if (code) {
+        prodByCode.set(code, {
+          name: String(catalogo.getCellValue(r, 2) || '').trim(),
+          cat: String(catalogo.getCellValue(r, 3) || '').trim(),
+          price: Number(catalogo.getCellValue(r, 10) || 0)
+        });
+      }
     }
 
     const totalRow = (() => {
@@ -275,11 +368,29 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
     const soldByCode = new Map();
     for (let r = 5; r < totalRow; r++) {
       const code = String(vendite.getCellValue(r, 3) || '').trim().toUpperCase();
-      // Ricalcola D solo se la cella contiene davvero una formula (come Google Sheets!)
-      if (vendite.getCellFormula(r, 4)) {
-        const computedName = code ? (nameByCode.get(code) || 'Codice non trovato') : '';
-        vendite.cells.set(vendite.key(r, 4), computedName);
+      // Ricalcola colonne formula solo se la formula è valida (non #ERROR! di sintassi)
+      for (const fc of [4, 5, 7, 9, 10, 11]) {
+        const f = vendite.getCellFormula(r, fc);
+        if (!f) continue;
+        if (hasInvalidLocaleSeparator(f, locale)) {
+          vendite.cells.set(vendite.key(r, fc), '#ERROR!');
+          continue;
+        }
+        if (!code) {
+          vendite.cells.set(vendite.key(r, fc), '');
+          continue;
+        }
+        const info = prodByCode.get(code);
+        const qty = Number(vendite.getCellValue(r, 6) || 0);
+        const disc = Number(vendite.getCellValue(r, 8) || 0);
+        if (fc === 4) vendite.cells.set(vendite.key(r, 4), info ? info.name : 'Codice non trovato');
+        else if (fc === 5) vendite.cells.set(vendite.key(r, 5), info ? info.cat : '');
+        else if (fc === 7) vendite.cells.set(vendite.key(r, 7), info ? info.price : 0);
+        else if (fc === 9) vendite.cells.set(vendite.key(r, 9), qty * (info ? info.price : 0) - disc);
+        else if (fc === 10) vendite.cells.set(vendite.key(r, 10), qty * 0.02);
+        else if (fc === 11) vendite.cells.set(vendite.key(r, 11), (qty * (info ? info.price : 0) - disc) - qty * 0.02);
       }
+
       if (!code) continue;
       const qty = Number(vendite.getCellValue(r, 6) || 0);
       soldByCode.set(code, (soldByCode.get(code) || 0) + qty);
@@ -288,7 +399,7 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
       const code = String(catalogo.getCellValue(r, 1) || '').trim().toUpperCase();
       if (!code) continue;
       const sold = soldByCode.get(code) || 0;
-      catalogo.setCellValue(r, 13, sold);
+      catalogo.cells.set(catalogo.key(r, 13), sold);
       const prod = catalogo.getCellValue(r, 12);
       if (prod !== '' && prod !== null && prod !== undefined) {
         catalogo.setCellValue(r, 14, Number(prod) - sold);
@@ -296,16 +407,21 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
     }
   }
 
+  recalculateFormulas();
+
   const logs = [];
   const sandbox = {
     SpreadsheetApp: {
       CopyPasteType: {
         PASTE_NORMAL: 'PASTE_NORMAL',
+        PASTE_FORMULA: 'PASTE_FORMULA',
         PASTE_FORMAT: 'PASTE_FORMAT',
         PASTE_DATA_VALIDATION: 'PASTE_DATA_VALIDATION'
       },
       getActiveSpreadsheet: () => ({
         getName: () => 'Gestione Mercatini 3D (Test)',
+        getSpreadsheetLocale: () => locale,
+        getSpreadsheetTimeZone: () => spreadsheetTz,
         getSheetByName: (name) => sheets.get(name) || null
       }),
       flush: () => recalculateFormulas()
@@ -321,6 +437,11 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
         waitLock: () => {
           lockStats.acquired++;
           lockStats.currentlyHeld = true;
+        },
+        tryLock: () => {
+          lockStats.acquired++;
+          lockStats.currentlyHeld = true;
+          return true;
         },
         releaseLock: () => {
           if (lockStats.currentlyHeld) {
@@ -345,15 +466,11 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
       })
     },
     Utilities: {
-      formatDate: (d, _tz, _fmt) => {
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${y}-${m}-${day}`;
-      }
+      formatDate: (d, tz, fmt) => formatInTz(d, tz || scriptTz, fmt),
+      parseDate: (str, tz, _fmt) => parseInTz(str, tz || scriptTz)
     },
     Session: {
-      getScriptTimeZone: () => 'Europe/Rome'
+      getScriptTimeZone: () => scriptTz
     },
     Logger: {
       log: (msg) => logs.push(String(msg))
