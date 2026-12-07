@@ -123,3 +123,19 @@ describe('PWA API Client — Sicurezza URL, CORS-safe POST e gestione errori', (
     assert.equal(fetchCalled, false);
   });
 });
+
+describe('PWA Scanner — Debounce anti-letture multiple', () => {
+  it('Ignora lo stesso codice durante il cooldown e accetta subito codici diversi o dopo cooldown', async () => {
+    const { createScanDebouncer } = await import('../docs/js/scanner.js');
+    let now = 1000;
+    const debouncer = createScanDebouncer({ cooldownMs: 1500, nowFn: () => now });
+
+    assert.equal(debouncer.accept('3d-001'), '3D-001');
+    now = 1500;
+    assert.equal(debouncer.accept('3D-001'), null); // dentro cooldown
+    assert.equal(debouncer.accept('3D-002'), '3D-002'); // codice diverso accettato subito
+    now = 3500;
+    assert.equal(debouncer.accept('3D-002'), '3D-002'); // passato cooldown -> accettato
+    assert.equal(debouncer.accept('=EVIL()'), null); // codice malevolo rifiutato
+  });
+});

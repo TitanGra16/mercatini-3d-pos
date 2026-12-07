@@ -1,0 +1,8 @@
+{
+  "html5-qrcode.min.js": {
+    "package": "html5-qrcode",
+    "version": "2.3.8",
+    "license": "Apache-2.0",
+    "sha256": "660b12437b1d747e3e68b8be0685c08cb728140110ad213f167b14b66f8b1d8e"
+  }
+}
