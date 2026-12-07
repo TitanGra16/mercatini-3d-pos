@@ -35,7 +35,14 @@ const CONFIG = {
   PROP_TX_HISTORY: 'PROCESSED_TX_IDS',
   MAX_TX_HISTORY: 400,
   RECENT_SALES_LIMIT: 20,
-  EXPAND_ROWS_CHUNK: 50
+  EXPAND_ROWS_CHUNK: 50,
+  MAX_BATCH_SIZE: 200,
+  MAX_QTY: 999,
+  MAX_DISCOUNT: 10000,
+  MAX_CODE_LEN: 32,
+  MAX_MARKET_LEN: 80,
+  MAX_PLACE_LEN: 80,
+  MAX_NOTE_LEN: 250
 };
 
 /* ============================================================================
@@ -93,6 +100,10 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: 'JSON non valido nel body POST.' });
     }
 
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return jsonResponse_({ ok: false, error: 'Payload JSON deve essere un oggetto.' });
+    }
+
     const authError = checkPin_(payload.pin);
     if (authError) {
       return jsonResponse_({ ok: false, error: authError });
@@ -110,6 +121,12 @@ function doPost(e) {
 
       if (salesList.length === 0) {
         return jsonResponse_({ ok: false, error: 'Nessuna vendita fornita.' });
+      }
+      if (salesList.length > CONFIG.MAX_BATCH_SIZE) {
+        return jsonResponse_({
+          ok: false,
+          error: 'Batch troppo grande (massimo ' + CONFIG.MAX_BATCH_SIZE + ' vendite per richiesta).'
+        });
       }
 
       const result = recordSales_(ss, salesList);
@@ -319,12 +336,24 @@ function recordSales_(ss, salesList) {
   let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
 
   for (let i = 0; i < salesList.length; i++) {
-    const item = salesList[i] || {};
-    const txId = String(item.txId || '').trim();
-    const code = String(item.code || '').trim().toUpperCase();
+    const item = salesList[i] && typeof salesList[i] === 'object' ? salesList[i] : {};
+    const txId = sanitizeTxId_(item.txId);
+    const code = sanitizeCode_(item.code);
 
     if (!code) {
-      errors.push({ index: i, txId: txId, error: 'Codice articolo mancante.' });
+      errors.push({ index: i, txId: txId, error: 'Codice articolo mancante o non valido.' });
+      continue;
+    }
+
+    const qty = parseBoundedInt_(item.qty, 1, 1, CONFIG.MAX_QTY);
+    if (qty === null) {
+      errors.push({ index: i, txId: txId, code: code, error: 'Quantità non valida (1..' + CONFIG.MAX_QTY + ').' });
+      continue;
+    }
+
+    const discount = parseBoundedCurrency_(item.discount, 0, 0, CONFIG.MAX_DISCOUNT);
+    if (discount === null) {
+      errors.push({ index: i, txId: txId, code: code, error: 'Sconto non valido (0..' + CONFIG.MAX_DISCOUNT + ').' });
       continue;
     }
 
@@ -344,11 +373,9 @@ function recordSales_(ss, salesList) {
 
     const targetRow = freeRows.shift();
     const saleDate = parseLocalDate_(item.date);
-    const market = String(item.market || '').trim();
-    const qty = Math.max(1, Math.round(toNumber_(item.qty, 1)));
-    const discount = Math.max(0, roundCurrency_(toNumber_(item.discount, 0)));
+    const market = sanitizeCellText_(item.market, CONFIG.MAX_MARKET_LEN);
     const payment = normalizePayment_(item.payment, validPayments);
-    const note = String(item.note || '').trim();
+    const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
 
     // Scrive SOLO le colonne di input (A, B, C, F, H, L, M) lasciando intatte D, E, G, I, J, K
     sheet.getRange(targetRow, 1, 1, 3).setValues([[saleDate, market, code]]);
@@ -383,11 +410,11 @@ function recordSales_(ss, salesList) {
 
 function undoSale_(ss, payload) {
   const rowNum = parseInt(payload.row, 10);
-  const expectedCode = String(payload.code || '').trim().toUpperCase();
-  const txId = String(payload.txId || '').trim();
+  const expectedCode = sanitizeCode_(payload.code);
+  const txId = sanitizeTxId_(payload.txId);
 
   if (!rowNum || !expectedCode) {
-    throw new Error('Parametri "row" e "code" obbligatori per annullare una vendita.');
+    throw new Error('Parametri "row" e "code" obbligatori e validi per annullare una vendita.');
   }
 
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
@@ -421,7 +448,7 @@ function undoSale_(ss, payload) {
 }
 
 function addMarket_(ss, payload) {
-  const name = String(payload.name || '').trim();
+  const name = sanitizeCellText_(payload.name, CONFIG.MAX_MARKET_LEN);
   if (!name) {
     throw new Error('Il nome del mercatino è obbligatorio.');
   }
@@ -459,7 +486,7 @@ function addMarket_(ss, payload) {
   }
 
   const marketDate = payload.date ? parseLocalDate_(payload.date) : new Date();
-  const place = String(payload.place || '').trim();
+  const place = sanitizeCellText_(payload.place, CONFIG.MAX_PLACE_LEN);
 
   // Compila solo A (Nome), B (Data), C (Luogo), lasciando intatte le formule in F..K
   sheet.getRange(firstFreeRow, 1, 1, 3).setValues([[name, marketDate, place]]);
@@ -556,11 +583,77 @@ function checkPin_(providedPin) {
   if (!storedPin) {
     return 'PIN non configurato lato Apps Script. Imposta API_PIN nelle Proprietà dello script (o esegui setupPin).';
   }
-  const cleanProvided = String(providedPin || '').trim();
-  if (!cleanProvided || cleanProvided !== String(storedPin).trim()) {
-    return 'PIN non valido.';
+  const cleanProvided = String(providedPin === undefined || providedPin === null ? '' : providedPin).trim();
+  const cleanStored = String(storedPin).trim();
+  if (!cleanProvided || !constantTimeEqual_(cleanProvided, cleanStored)) {
+    return 'Accesso negato: PIN non valido.';
   }
   return null;
+}
+
+function constantTimeEqual_(a, b) {
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= (ca ^ cb);
+  }
+  return diff === 0;
+}
+
+/**
+ * Valida e normalizza il codice articolo (es. "3D-001").
+ * Consente solo caratteri alfanumerici, trattini, underscore e punti (max 32 caratteri),
+ * impedendo qualsiasi injection di formule o testo arbitrario in colonna C.
+ */
+function sanitizeCode_(rawCode) {
+  if (rawCode === null || rawCode === undefined) return '';
+  const cleaned = String(rawCode).trim().toUpperCase();
+  if (!cleaned || cleaned.length > CONFIG.MAX_CODE_LEN) return '';
+  if (!/^[A-Z0-9][A-Z0-9._-]*$/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function sanitizeTxId_(rawTxId) {
+  if (rawTxId === null || rawTxId === undefined) return '';
+  const cleaned = String(rawTxId).trim();
+  if (!cleaned) return '';
+  return cleaned.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+/**
+ * Protezione contro Spreadsheet Formula Injection (CWE-1236):
+ * rimuove caratteri di controllo, limita la lunghezza e prefissa con apostrofo
+ * qualsiasi testo che inizi con =, +, -, @ (caratteri interpretati come formule).
+ */
+function sanitizeCellText_(rawText, maxLen) {
+  if (rawText === null || rawText === undefined) return '';
+  let text = String(rawText)
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim();
+  if (!text) return '';
+  if (text.length > maxLen) {
+    text = text.slice(0, maxLen).trim();
+  }
+  if (/^[=+\-@]/.test(text)) {
+    text = "'" + text;
+  }
+  return text;
+}
+
+function parseBoundedInt_(raw, defaultVal, min, max) {
+  if (raw === '' || raw === null || raw === undefined) return defaultVal;
+  const n = Number(raw);
+  if (!isFinite(n) || Math.floor(n) !== n || n < min || n > max) return null;
+  return n;
+}
+
+function parseBoundedCurrency_(raw, defaultVal, min, max) {
+  if (raw === '' || raw === null || raw === undefined) return defaultVal;
+  const n = Number(raw);
+  if (!isFinite(n) || n < min || n > max) return null;
+  return roundCurrency_(n);
 }
 
 function normalizePayment_(payment, validPayments) {

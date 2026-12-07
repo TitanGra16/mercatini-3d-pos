@@ -1,0 +1,29 @@
+name: DevSecOps CI
+
+on:
+  push:
+    branches: [Main, main]
+  pull_request:
+    branches: [Main, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-security:
+    name: Unit, Integration & Security Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check Apps Script (Code.gs)
+        run: node -e "const fs=require('fs'),vm=require('vm');new vm.Script(fs.readFileSync('apps-script/Code.gs','utf8'));console.log('Code.gs syntax OK');"
+
+      - name: Run full DevSecOps test suite
+        run: node --test tests/*.test.mjs

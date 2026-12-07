@@ -1,0 +1,204 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGasTestEnv } from './mocks/gas-mock.mjs';
+
+const VALID_PIN = '482910';
+
+describe('Backend Google Apps Script — Test funzionali e integrità foglio', () => {
+  it('doGet?action=ping risponde ok:true con PIN valido', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const res = env.callGet({ pin: VALID_PIN, action: 'ping' });
+    assert.equal(res.ok, true);
+    assert.equal(res.action, 'ping');
+    assert.equal(res.spreadsheetName, 'Gestione Mercatini 3D (Test)');
+  });
+
+  it('doGet bootstrap legge catalogo, mercatini, metodi pagamento e ultime vendite', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const res = env.callGet({ pin: VALID_PIN });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.products.length, 3);
+    assert.equal(res.products[0].code, '3D-001');
+    assert.equal(res.products[0].remaining, 3);
+    assert.equal(res.products[2].price, null);
+
+    assert.equal(res.markets.length, 1);
+    assert.equal(res.markets[0].name, 'Mercatino Natale 2026');
+
+    assert.deepEqual(res.paymentMethods, ['Contanti', 'POS / Carta', 'Satispay', 'Bonifico', 'Altro']);
+    assert.equal(res.recentSales.length, 1);
+    assert.equal(res.recentSales[0].row, 5);
+  });
+
+  it('doPost registra vendita sulla prima riga libera (riga 6) lasciando INTATTE tutte le formule (D,E,G,I,J,K)', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    const res = env.callPost({
+      pin: VALID_PIN,
+      sales: [{
+        txId: 'tx-001',
+        date: '2026-12-08',
+        market: 'Mercatino Natale 2026',
+        code: '3d-001',
+        qty: 2,
+        discount: 0.5,
+        payment: 'POS', // alias -> deve normalizzarsi in "POS / Carta"
+        note: 'Cliente abituale'
+      }]
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.inserted.length, 1);
+    assert.equal(res.inserted[0].row, 6);
+    assert.equal(res.inserted[0].code, '3D-001');
+    assert.equal(res.inserted[0].payment, 'POS / Carta');
+
+    // Verifica colonne di input scritte
+    assert.equal(vendite.getCellValue(6, 2), 'Mercatino Natale 2026');
+    assert.equal(vendite.getCellValue(6, 3), '3D-001');
+    assert.equal(vendite.getCellValue(6, 6), 2);
+    assert.equal(vendite.getCellValue(6, 8), 0.5);
+    assert.equal(vendite.getCellValue(6, 12), 'POS / Carta');
+    assert.equal(vendite.getCellValue(6, 13), 'Cliente abituale');
+
+    // Verifica CRITICA: le formule nelle colonne D(4), E(5), G(7), I(9), J(10), K(11) NON sono state toccate
+    for (const formulaCol of [4, 5, 7, 9, 10, 11]) {
+      assert.ok(
+        vendite.getCellFormula(6, formulaCol),
+        `Formula mancante nella colonna ${formulaCol} riga 6!`
+      );
+    }
+
+    // Verifica rimanenza aggiornata dopo flush (9 prodotti - 6 iniziali - 2 venduti = 1)
+    const prod1 = res.products.find((p) => p.code === '3D-001');
+    assert.equal(prod1.remaining, 1);
+
+    // Verifica rilascio del lock
+    assert.equal(env.lockStats.acquired, 1);
+    assert.equal(env.lockStats.released, 1);
+    assert.equal(env.lockStats.currentlyHeld, false);
+  });
+
+  it('Idempotenza: sincronizzare due volte lo stesso txId non crea duplicati', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const sale = {
+      txId: 'offline-sync-uuid-123',
+      date: '2026-12-08',
+      market: 'Mercatino Natale 2026',
+      code: '3D-002',
+      qty: 1,
+      discount: 0,
+      payment: 'Satispay'
+    };
+
+    const first = env.callPost({ pin: VALID_PIN, sales: [sale] });
+    assert.equal(first.inserted.length, 1);
+    assert.equal(first.skippedDuplicates.length, 0);
+
+    const second = env.callPost({ pin: VALID_PIN, sales: [sale] });
+    assert.equal(second.inserted.length, 0);
+    assert.equal(second.skippedDuplicates.length, 1);
+    assert.equal(second.skippedDuplicates[0].txId, 'offline-sync-uuid-123');
+  });
+
+  it('undoSale pulisce solo le celle di input e preserva tutte le formule + permette riutilizzo riga', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    const created = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'tx-undo', code: '3D-002', qty: 3, payment: 'Contanti' }]
+    });
+    const row = created.inserted[0].row;
+    assert.equal(row, 6);
+
+    const undone = env.callPost({
+      pin: VALID_PIN,
+      action: 'undoSale',
+      row,
+      code: '3D-002',
+      txId: 'tx-undo'
+    });
+    assert.equal(undone.ok, true);
+    assert.equal(vendite.getCellValue(6, 3), '');
+    assert.equal(vendite.getCellValue(6, 6), '');
+
+    // Le formule devono restare integre
+    for (const formulaCol of [4, 5, 7, 9, 10, 11]) {
+      assert.ok(vendite.getCellFormula(6, formulaCol));
+    }
+
+    // Rimanenza di 3D-002 torna a 12
+    const prod2 = undone.products.find((p) => p.code === '3D-002');
+    assert.equal(prod2.remaining, 12);
+
+    // La vendita successiva riutilizza la riga 6
+    const next = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'tx-undo', code: '3D-002', qty: 1, payment: 'Contanti' }]
+    });
+    assert.equal(next.inserted.length, 1);
+    assert.equal(next.inserted[0].row, 6);
+  });
+
+  it('Espansione automatica: quando Registro Vendite si riempie, inserisce righe prima di TOTALI preservando formule e validazioni', () => {
+    // Simuliamo un foglio piccolo con 3 righe dati (5, 6, 7) e TOTALI a riga 8
+    const env = createGasTestEnv({ pin: VALID_PIN, salesRows: 3 });
+    const vendite = env.sheets.get('Registro Vendite');
+    assert.equal(vendite.getCellValue(8, 1), 'TOTALI');
+
+    // Riga 5 è già occupata, quindi 6 e 7 sono libere; inseriamo 4 vendite per forzare l'espansione
+    const res = env.callPost({
+      pin: VALID_PIN,
+      sales: [
+        { txId: 'e1', code: '3D-001', qty: 1, payment: 'Contanti' },
+        { txId: 'e2', code: '3D-002', qty: 1, payment: 'Contanti' },
+        { txId: 'e3', code: '3D-001', qty: 1, payment: 'Satispay' },
+        { txId: 'e4', code: '3D-002', qty: 1, payment: 'POS / Carta' }
+      ]
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.inserted.length, 4);
+    // TOTALI deve essersi spostato da 8 a 58 (+50 righe)
+    assert.equal(vendite.getCellValue(58, 1), 'TOTALI');
+    // Le righe appena create devono avere le formule e la validazione di colonna L
+    assert.ok(vendite.getCellFormula(8, 4));
+    assert.ok(vendite.getCellFormula(8, 9));
+    assert.ok(vendite.validations.get('8:12'));
+  });
+
+  it('addMarket aggiunge un nuovo mercatino senza duplicare quelli esistenti e senza toccare formule', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const mercatini = env.sheets.get('Mercatini & Spese');
+
+    // Tentativo duplicato (case-insensitive)
+    const dup = env.callPost({
+      pin: VALID_PIN,
+      action: 'addMarket',
+      name: 'mercatino natale 2026'
+    });
+    assert.equal(dup.ok, true);
+    assert.equal(dup.market.created, false);
+    assert.equal(dup.markets.length, 1);
+
+    // Nuovo mercatino
+    const created = env.callPost({
+      pin: VALID_PIN,
+      action: 'addMarket',
+      name: 'Fiera Primavera',
+      date: '2027-04-12',
+      place: 'Parco Centrale'
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.market.created, true);
+    assert.equal(created.market.row, 6);
+    assert.equal(created.markets.length, 2);
+    // Formule F, G, H intatte sulla riga 6
+    assert.ok(mercatini.getCellFormula(6, 6));
+    assert.ok(mercatini.getCellFormula(6, 7));
+    assert.ok(mercatini.getCellFormula(6, 8));
+  });
+});
