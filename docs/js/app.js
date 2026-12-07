@@ -9,6 +9,9 @@ import {
   todayIsoLocal
 } from './store.js';
 import { createApiClient, isValidAppsScriptUrl } from './api.js';
+import { DEMO_DATASET } from './demo-data.js';
+
+const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
 
 const store = createStore();
 const api = createApiClient();
@@ -22,7 +25,9 @@ const uiState = {
   searchQuery: '',
   isSyncing: false,
   isRecording: false,
-  scannerController: null
+  scannerController: null,
+  demoMode: false,
+  demoScanIndex: 0
 };
 
 /* ============================================================================
@@ -182,7 +187,8 @@ function renderHeaderAndMarkets() {
   $('header-market').textContent = settings.activeMarket || 'Nessun mercatino selezionato';
 
   const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
-  $('setup-banner').classList.toggle('hidden', configured);
+  $('demo-banner').classList.toggle('hidden', !uiState.demoMode);
+  $('setup-banner').classList.toggle('hidden', configured || uiState.demoMode);
 }
 
 function renderCatalog() {
@@ -383,6 +389,91 @@ function renderActiveSaleCard() {
  * AZIONI VENDITA, SINCRONIZZAZIONE E ANNULLAMENTO
  * ============================================================================ */
 
+function enableDemoMode({ showFeedback = true } = {}) {
+  uiState.demoMode = true;
+  try {
+    localStorage.setItem(DEMO_FLAG_KEY, '1');
+  } catch (_) {}
+  store.clearPendingQueue();
+  store.saveCatalogState({
+    spreadsheetName: DEMO_DATASET.spreadsheetName,
+    products: structuredClone(DEMO_DATASET.products),
+    markets: structuredClone(DEMO_DATASET.markets),
+    paymentMethods: [...DEMO_DATASET.paymentMethods],
+    recentSales: structuredClone(DEMO_DATASET.recentSales)
+  });
+  store.saveSettings({ activeMarket: DEMO_DATASET.markets[0].name });
+  renderPendingBadges();
+  renderHeaderAndMarkets();
+  renderCatalog();
+  renderActiveSaleCard();
+  if (uiState.activeView === 'history') renderHistory();
+  if (showFeedback) {
+    showToast('Modalità Demo attiva! Prova "Simula QR" o tocca un articolo.', 'success');
+  }
+}
+
+function exitDemoMode() {
+  uiState.demoMode = false;
+  try {
+    localStorage.removeItem(DEMO_FLAG_KEY);
+  } catch (_) {}
+  store.clearPendingQueue();
+  store.saveCatalogState({
+    spreadsheetName: '',
+    products: [],
+    markets: [],
+    recentSales: [],
+    lastSync: null
+  });
+  renderPendingBadges();
+  renderHeaderAndMarkets();
+  renderCatalog();
+  switchView('settings');
+  showToast('Modalità Demo chiusa. Inserisci URL e PIN del tuo foglio Google.');
+}
+
+function applyDemoSales(salesEntries) {
+  const state = store.getCatalogState();
+  const products = structuredClone(state.products);
+  const recentSales = structuredClone(state.recentSales);
+  let nextRow = recentSales.reduce((m, s) => Math.max(m, Number(s.row) || 5), 5) + 1;
+
+  for (const entry of salesEntries) {
+    const prod = products.find((p) => p.code === entry.code);
+    if (prod) {
+      prod.sold = (Number(prod.sold) || 0) + entry.qty;
+      if (prod.remaining !== null && prod.remaining !== undefined) {
+        prod.remaining = prod.remaining - entry.qty;
+        if (prod.remaining <= 0) prod.stockStatus = 'Esaurito';
+        else if (prod.minStock !== null && prod.remaining <= prod.minStock) prod.stockStatus = 'Ristampare';
+        else prod.stockStatus = 'Disponibile';
+      }
+    }
+    const unitPrice = prod ? prod.price : entry.unitPrice;
+    const total = computeSaleTotal(unitPrice, entry.qty, entry.discount) || 0;
+    recentSales.unshift({
+      row: nextRow++,
+      date: entry.date,
+      market: entry.market,
+      code: entry.code,
+      name: prod ? prod.name : entry.productName,
+      category: prod ? prod.category : '',
+      qty: entry.qty,
+      unitPrice: unitPrice || 0,
+      discount: entry.discount,
+      total,
+      payment: entry.payment,
+      note: entry.note
+    });
+  }
+
+  store.saveCatalogState({
+    products,
+    recentSales: recentSales.slice(0, 20)
+  });
+}
+
 async function handleRecordSale(paymentMethod) {
   if (uiState.isRecording || !uiState.selectedCode) return;
 
@@ -409,6 +500,19 @@ async function handleRecordSale(paymentMethod) {
   renderPendingBadges();
   triggerFeedback('ok');
 
+  if (uiState.demoMode) {
+    if (navigator.onLine) {
+      applyDemoSales([entry]);
+      store.removePendingByTxIds([entry.txId]);
+      renderPendingBadges();
+      renderCatalog();
+      showToast(`Demo: registrato ${entry.code} (${paymentMethod})`, 'success');
+    } else {
+      showToast(`Demo offline: ${entry.code} salvato in coda locale.`);
+    }
+    return;
+  }
+
   const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   if (!canSendNow) {
     showToast(`Salvato offline (${entry.code} · ${paymentMethod}). Sincronizza quando torna rete.`, 'default');
@@ -426,6 +530,17 @@ async function syncPendingSales({ silentSuccessLabel } = {}) {
     showToast('Nessuna vendita in coda da sincronizzare.');
     return;
   }
+
+  if (uiState.demoMode) {
+    applyDemoSales(queue);
+    store.clearPendingQueue();
+    renderPendingBadges();
+    renderCatalog();
+    if (uiState.activeView === 'history') renderHistory();
+    showToast(`Demo: sincronizzate ${queue.length} vendite dalla coda offline!`, 'success');
+    return;
+  }
+
   if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
     showToast('Configura URL Apps Script e PIN nelle Impostazioni.', 'error');
     return;
@@ -461,6 +576,12 @@ async function syncPendingSales({ silentSuccessLabel } = {}) {
 }
 
 async function refreshBootstrap({ showFeedback = true } = {}) {
+  if (uiState.demoMode) {
+    enableDemoMode({ showFeedback: false });
+    if (showFeedback) showToast('Catalogo Demo ricaricato (10 articoli).', 'success');
+    return true;
+  }
+
   const settings = store.getSettings();
   if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
     if (showFeedback) showToast('Configura prima URL Apps Script e PIN.', 'error');
@@ -500,6 +621,27 @@ async function refreshBootstrap({ showFeedback = true } = {}) {
 }
 
 async function handleUndoRemoteSale(sale) {
+  if (uiState.demoMode) {
+    const state = store.getCatalogState();
+    const products = structuredClone(state.products);
+    const prod = products.find((p) => p.code === sale.code);
+    if (prod) {
+      prod.sold = Math.max(0, (Number(prod.sold) || 0) - sale.qty);
+      if (prod.remaining !== null && prod.remaining !== undefined) {
+        prod.remaining = prod.remaining + sale.qty;
+        if (prod.remaining <= 0) prod.stockStatus = 'Esaurito';
+        else if (prod.minStock !== null && prod.remaining <= prod.minStock) prod.stockStatus = 'Ristampare';
+        else prod.stockStatus = 'Disponibile';
+      }
+    }
+    const recentSales = state.recentSales.filter((s) => !(s.row === sale.row && s.code === sale.code));
+    store.saveCatalogState({ products, recentSales });
+    renderCatalog();
+    renderHistory();
+    showToast(`Demo: vendita ${sale.code} annullata.`, 'success');
+    return;
+  }
+
   const settings = store.getSettings();
   if (!navigator.onLine) {
     showToast('Serve connessione per annullare una vendita già sul foglio.', 'error');
@@ -631,6 +773,15 @@ function bindEvents() {
   });
 
   $('btn-open-setup').addEventListener('click', () => switchView('settings'));
+  $('btn-start-demo').addEventListener('click', () => enableDemoMode({ showFeedback: true }));
+  $('btn-exit-demo').addEventListener('click', () => exitDemoMode());
+  $('btn-demo-scan').addEventListener('click', () => {
+    const sampleCodes = DEMO_DATASET.products.map((p) => p.code);
+    const code = sampleCodes[uiState.demoScanIndex % sampleCodes.length];
+    uiState.demoScanIndex++;
+    selectProduct(code);
+    showToast(`Scansione QR simulata: ${code}`);
+  });
   $('btn-refresh-catalog').addEventListener('click', () => refreshBootstrap({ showFeedback: true }));
   $('btn-sync-header').addEventListener('click', () => syncPendingSales());
   $('btn-sync-now').addEventListener('click', () => syncPendingSales());
@@ -651,7 +802,12 @@ function bindEvents() {
     if (!name) return;
 
     const settings = store.getSettings();
-    if (!navigator.onLine || !isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
+    if (uiState.demoMode || !navigator.onLine || !isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
+      if (uiState.demoMode) {
+        const state = store.getCatalogState();
+        const markets = [...state.markets, { row: state.markets.length + 5, name, date: todayIsoLocal(), place }];
+        store.saveCatalogState({ markets });
+      }
       store.saveSettings({ activeMarket: name });
       $('new-market-form').reset();
       $('new-market-form').classList.add('hidden');
@@ -731,6 +887,11 @@ function bindEvents() {
       return;
     }
 
+    uiState.demoMode = false;
+    try {
+      localStorage.removeItem(DEMO_FLAG_KEY);
+    } catch (_) {}
+
     store.saveSettings({
       apiUrl,
       pin,
@@ -807,12 +968,33 @@ function init() {
   bindEvents();
   registerServiceWorker();
   renderNetworkStatus();
+
+  const params = new URLSearchParams(window.location.search);
+  const settings = store.getSettings();
+  const hasRealConfig = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+  let savedDemo = false;
+  try {
+    savedDemo = localStorage.getItem(DEMO_FLAG_KEY) === '1';
+  } catch (_) {}
+
+  if (params.get('demo') === '1' || (savedDemo && !hasRealConfig)) {
+    const existing = store.getCatalogState();
+    if (existing.products.length === 0 || params.get('demo') === '1') {
+      enableDemoMode({ showFeedback: false });
+    } else {
+      uiState.demoMode = true;
+      renderPendingBadges();
+      renderHeaderAndMarkets();
+      renderCatalog();
+    }
+    return;
+  }
+
   renderPendingBadges();
   renderHeaderAndMarkets();
   renderCatalog();
 
-  const settings = store.getSettings();
-  if (navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && settings.pin) {
+  if (navigator.onLine && hasRealConfig) {
     refreshBootstrap({ showFeedback: false });
   }
 }

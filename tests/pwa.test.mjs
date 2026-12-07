@@ -182,4 +182,15 @@ describe('PWA Offline — Coerenza Manifest e Service Worker', () => {
     assert.ok(qr.getModuleCount() >= 21);
     assert.equal(qr.isDark(0, 0), true); // angolo del finder pattern sempre scuro
   });
+
+  it('Il dataset Demo ha codici validi, mercatini e metodi di pagamento allineati al foglio Google', async () => {
+    const { DEMO_DATASET } = await import('../docs/js/demo-data.js');
+    assert.ok(DEMO_DATASET.products.length >= 8);
+    assert.ok(DEMO_DATASET.markets.length >= 1);
+    assert.deepEqual(DEMO_DATASET.paymentMethods, ['Contanti', 'POS / Carta', 'Satispay', 'Bonifico', 'Altro']);
+    for (const p of DEMO_DATASET.products) {
+      assert.equal(extractProductCode(p.code), p.code);
+      assert.equal(typeof p.price, 'number');
+    }
+  });
 });

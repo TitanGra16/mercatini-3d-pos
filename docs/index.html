@@ -41,12 +41,26 @@
   </header>
 
   <main class="app-shell">
+    <div id="demo-banner" class="banner hidden" role="status">
+      <div>
+        <strong>Modalità Demo attiva</strong>
+        <span>Le vendite vengono simulate sul telefono (nessun dato inviato a Google Sheets).</span>
+      </div>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+        <button id="btn-demo-scan" type="button" class="banner-btn">Simula QR</button>
+        <button id="btn-exit-demo" type="button" class="btn btn-secondary" style="min-height: 36px; padding: 6px 10px; font-size: 0.8rem;">Esci</button>
+      </div>
+    </div>
+
     <div id="setup-banner" class="banner hidden" role="status">
       <div>
         <strong>Collega il tuo foglio Google</strong>
-        <span>Inserisci URL Apps Script e PIN per sincronizzare catalogo e vendite.</span>
+        <span>Inserisci URL Apps Script e PIN oppure prova subito la demo interattiva.</span>
       </div>
-      <button id="btn-open-setup" type="button" class="banner-btn">Configura</button>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+        <button id="btn-start-demo" type="button" class="btn btn-secondary" style="min-height: 36px; padding: 6px 10px; font-size: 0.82rem;">Prova Demo</button>
+        <button id="btn-open-setup" type="button" class="banner-btn">Configura</button>
+      </div>
     </div>
 
     <!-- VISTA 1: CASSA -->
