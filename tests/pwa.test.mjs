@@ -4,6 +4,7 @@ import {
   createStore,
   extractProductCode,
   computeSaleTotal,
+  computeCartTotals,
   getMaxPurchasableQty
 } from '../docs/js/store.js';
 import { createApiClient, isValidAppsScriptUrl } from '../docs/js/api.js';
@@ -99,6 +100,79 @@ describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ott
     // Articolo senza giacenza impostata: resta vendibile
     store.enqueueSale({ code: '3D-009', qty: 50, payment: 'Contanti' });
     assert.equal(store.getPendingQueue().length, 3);
+  });
+
+  it('Carrello multi-articolo: scala le rimanenze in tempo reale, unisce righe identiche, blocca eccessi di giacenza e fa checkout atomico con sconto extra ripartito al centesimo', () => {
+    const store = createStore(createMemoryStorage());
+    store.saveCatalogState({
+      products: [
+        { code: '3D-001', name: 'Bradipo', price: 3, produced: 9, sold: 6, remaining: 3, minStock: 4, stockStatus: 'Ristampare' },
+        { code: '3D-004', name: 'Squalo', price: 4, produced: 10, sold: 5, remaining: 5, minStock: 4, stockStatus: 'Disponibile' }
+      ]
+    });
+
+    // Aggiungo 1 Bradipo e poi altri 1 Bradipo senza note -> si fondono in una sola riga da 2
+    store.addToCart({ code: '3D-001', qty: 1 });
+    store.addToCart({ code: '3D-001', qty: 1 });
+    assert.equal(store.getCart().items.length, 1);
+    assert.equal(store.getCart().items[0].qty, 2);
+
+    // Rimanenza ottimistica di 3D-001 scende subito da 3 a 1 (cartQty = 2)
+    const liveBradipo = store.findProductByCode('3D-001');
+    assert.equal(liveBradipo.remaining, 1);
+    assert.equal(liveBradipo.cartQty, 2);
+
+    // Provare ad aggiungerne altri 2 (o portare la riga a 4) deve fallire perché ne resta solo 1!
+    assert.throws(() => store.addToCart({ code: '3D-001', qty: 2 }), /massimo 1/i);
+    const bradipoItemId = store.getCart().items[0].id;
+    assert.throws(() => store.updateCartItemQty(bradipoItemId, 4), /massimo 3/i);
+
+    // Aggiungo 1 Squalo con nota personalizzata (2×3€ + 1×4€ = 10€) e applico sconto scontrino di 1,50 € -> totale 8,50 €
+    store.addToCart({ code: '3D-004', qty: 1, note: 'Blu metallizzato' });
+    store.setCartMeta({ cartDiscount: 1.5, cartNote: 'Pacchetto regalo' });
+
+    const summary = computeCartTotals(store.getCart());
+    assert.equal(summary.itemsCount, 3);
+    assert.equal(summary.linesSubtotal, 10);
+    assert.equal(summary.extraDiscount, 1.5);
+    assert.equal(summary.grandTotal, 8.5);
+
+    // Checkout atomico del carrello
+    const entries = store.checkoutCart({
+      date: '2026-12-08',
+      market: 'Stiffe',
+      payment: 'POS / Carta'
+    });
+
+    assert.equal(entries.length, 2);
+    assert.equal(store.getCart().items.length, 0, 'Il carrello deve svuotarsi dopo il checkout');
+    assert.equal(store.getPendingQueue().length, 2, 'Le righe devono finire in coda vendite');
+
+    // Verifica che la somma degli sconti ripartiti sia esattamente 1.50 € e il totale netto sia 8.50 €
+    const totalDiscount = Math.round(entries.reduce((s, e) => s + e.discount, 0) * 100) / 100;
+    const totalNet = Math.round(
+      entries.reduce((s, e) => s + computeSaleTotal(e.unitPrice, e.qty, e.discount), 0) * 100
+    ) / 100;
+    assert.equal(totalDiscount, 1.5);
+    assert.equal(totalNet, 8.5);
+    assert.equal(entries[0].note, 'Pacchetto regalo');
+    assert.equal(entries[1].note, 'Blu metallizzato · Pacchetto regalo');
+
+    // La rimanenza ottimistica dopo il passaggio da carrello a coda resta identica (1 Bradipo, 4 Squali)
+    assert.equal(store.findProductByCode('3D-001').remaining, 1);
+    assert.equal(store.findProductByCode('3D-004').remaining, 4);
+  });
+
+  it('UI Mercatino & Carrello: avviso mercatino presente in HTML e guardia ensureMarketSelected attiva sia su vendita singola che su carrello', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('docs/index.html', 'utf8');
+    const js = fs.readFileSync('docs/js/app.js', 'utf8');
+
+    assert.match(html, /id="no-market-warning"/);
+    assert.match(html, /id="cart-card"/);
+    assert.match(html, /id="btn-add-to-cart"/);
+    assert.match(js, /async function handleCheckoutCart[\s\S]{0,160}if \(!ensureMarketSelected\(\)\) return;/);
+    assert.match(js, /async function handleRecordSale[\s\S]{0,160}if \(!ensureMarketSelected\(\)\) return;/);
   });
 });
 

@@ -104,6 +104,15 @@
           </button>
         </div>
 
+        <div id="no-market-warning" class="market-warning hidden" role="status">
+          <svg class="icon market-warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+          <span><strong>Nessun mercatino selezionato:</strong> sceglilo dal menu sopra (o crealo col tasto <strong>+</strong>) prima di registrare vendite.</span>
+        </div>
+
         <form id="new-market-form" class="form-stack inline-drawer hidden">
           <input id="new-market-name" type="text" class="text-field" placeholder="Nome mercatino (es. Stiffe, Tussio...)" maxlength="80" required>
           <input id="new-market-place" type="text" class="text-field" placeholder="Luogo (opzionale)" maxlength="80">
@@ -184,13 +193,79 @@
         <input id="sale-note" type="text" class="text-field" placeholder="Nota opzionale (es. personalizzazione, colore...)" maxlength="250">
 
         <div class="total-bar">
-          <span class="total-label">Totale vendita</span>
+          <span class="total-label">Totale articolo</span>
           <span id="sale-total" class="total-amount">—</span>
         </div>
 
-        <span id="pay-section-label" class="pay-section-label">Tocca il metodo di pagamento per registrare</span>
+        <button id="btn-add-to-cart" type="button" class="btn btn-cart-add btn-block">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="21" r="1"/>
+            <circle cx="20" cy="21" r="1"/>
+            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
+            <path d="M12 9v6M9 12h6"/>
+          </svg>
+          <span id="add-to-cart-label">Aggiungi al carrello (scontrino unico)</span>
+        </button>
+
+        <span id="pay-section-label" class="pay-section-label">Oppure registra subito questo singolo articolo</span>
         <div id="payment-primary" class="payment-grid"></div>
         <div id="payment-secondary" class="payment-secondary"></div>
+      </div>
+
+      <!-- Scheda Carrello Multi-Articolo (Scontrino Unico) -->
+      <div id="cart-card" class="card cart-card hidden" aria-label="Carrello scontrino multi-articolo">
+        <div class="card-header cart-header">
+          <div class="cart-title-group">
+            <h2 class="card-title">Carrello Scontrino</h2>
+            <span id="cart-count-pill" class="count-pill cart-count-pill">0 pezzi</span>
+          </div>
+          <button id="btn-clear-cart" type="button" class="btn btn-ghost btn-sm">Svuota</button>
+        </div>
+
+        <div id="cart-items-list" class="cart-items-list"></div>
+
+        <div class="cart-extra-box">
+          <div class="cart-discount-head">
+            <label for="cart-discount" class="control-label cart-control-label">Sconto extra sullo scontrino (€)</label>
+            <input id="cart-discount" type="number" class="text-field cart-discount-input" min="0" max="10000" step="0.5" value="0" inputmode="decimal">
+          </div>
+          <div id="cart-discount-chips" class="discount-row cart-discount-chips" role="group" aria-label="Sconti rapidi carrello">
+            <button type="button" class="chip is-active" data-cart-discount="0">Nessuno</button>
+            <button type="button" class="chip" data-cart-discount="1">−1 €</button>
+            <button type="button" class="chip" data-cart-discount="2">−2 €</button>
+            <button type="button" class="chip" data-cart-discount="5">−5 €</button>
+          </div>
+          <label for="cart-note" class="sr-only">Nota scontrino</label>
+          <input id="cart-note" type="text" class="text-field" placeholder="Nota scontrino opzionale (applicata a tutti gli articoli)..." maxlength="200">
+        </div>
+
+        <div class="total-bar cart-total-bar">
+          <div>
+            <span class="total-label">Totale scontrino</span>
+            <span id="cart-subtotal-hint" class="cart-subtotal-hint hidden"></span>
+          </div>
+          <span id="cart-total" class="total-amount">—</span>
+        </div>
+
+        <div class="change-calc-box">
+          <div class="change-calc-top">
+            <label for="cart-cash-given" class="control-label cart-control-label">Calcola resto contanti (€)</label>
+            <span id="cart-change-output" class="change-output">Resto: —</span>
+          </div>
+          <div class="change-calc-controls">
+            <input id="cart-cash-given" type="number" class="text-field change-cash-input" min="0" max="10000" step="0.5" placeholder="Ricevuti €" inputmode="decimal">
+            <div id="cart-cash-chips" class="cash-chips">
+              <button type="button" class="chip" data-cash="5">5 €</button>
+              <button type="button" class="chip" data-cash="10">10 €</button>
+              <button type="button" class="chip" data-cash="20">20 €</button>
+              <button type="button" class="chip" data-cash="50">50 €</button>
+            </div>
+          </div>
+        </div>
+
+        <span class="pay-section-label">Tocca il pagamento per registrare tutto il carrello</span>
+        <div id="cart-payment-primary" class="payment-grid"></div>
+        <div id="cart-payment-secondary" class="payment-secondary"></div>
       </div>
 
       <!-- Catalogo Rapido -->

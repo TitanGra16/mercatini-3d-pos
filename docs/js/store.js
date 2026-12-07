@@ -6,7 +6,8 @@
 export const STORAGE_KEYS = {
   SETTINGS: 'm3d_pos_settings_v1',
   CATALOG: 'm3d_pos_catalog_v1',
-  QUEUE: 'm3d_pos_pending_queue_v1'
+  QUEUE: 'm3d_pos_pending_queue_v1',
+  CART: 'm3d_pos_cart_v1'
 };
 
 export const DEFAULT_PAYMENTS = [
@@ -92,6 +93,12 @@ export function computeSaleTotal(unitPrice, qty, discount) {
   return Math.max(0, Math.round(raw * 100) / 100);
 }
 
+export const DEFAULT_CART_STATE = {
+  items: [],
+  cartDiscount: 0,
+  cartNote: ''
+};
+
 /**
  * Restituisce la quantità massima acquistabile per un articolo:
  * - se `remaining` è null/undefined ("Da inserire"), restituisce 999;
@@ -104,6 +111,44 @@ export function getMaxPurchasableQty(product) {
   const r = Number(product.remaining);
   if (!isFinite(r)) return 999;
   return Math.max(0, Math.floor(r));
+}
+
+/**
+ * Calcola il riepilogo economico del carrello multi-articolo.
+ */
+export function computeCartTotals(cartState) {
+  const items = Array.isArray(cartState && cartState.items) ? cartState.items : [];
+  let itemsCount = 0;
+  let linesSubtotalCents = 0;
+  let knownPriceLines = 0;
+  let hasUnknownPrice = false;
+
+  for (const item of items) {
+    const q = Math.max(1, Math.round(Number(item.qty) || 1));
+    itemsCount += q;
+    const lineNet = computeSaleTotal(item.unitPrice, q, item.discount);
+    if (lineNet === null) {
+      hasUnknownPrice = true;
+    } else {
+      knownPriceLines += 1;
+      linesSubtotalCents += Math.round(lineNet * 100);
+    }
+  }
+
+  const extraDiscount = Math.max(0, Math.min(10000, Math.round((Number(cartState && cartState.cartDiscount) || 0) * 100) / 100));
+  const linesSubtotal = Math.round(linesSubtotalCents) / 100;
+  const grandTotal = items.length > 0 && knownPriceLines === 0
+    ? null
+    : Math.max(0, Math.round(linesSubtotalCents - Math.round(extraDiscount * 100)) / 100);
+
+  return {
+    itemsCount,
+    linesCount: items.length,
+    linesSubtotal,
+    extraDiscount,
+    grandTotal,
+    hasUnknownPrice
+  };
 }
 
 export function createStore(storageBackend) {
@@ -230,14 +275,252 @@ export function createStore(storageBackend) {
     savePendingQueue([]);
   }
 
+  function getCart() {
+    const data = readJson(STORAGE_KEYS.CART, DEFAULT_CART_STATE);
+    return {
+      ...DEFAULT_CART_STATE,
+      ...data,
+      items: Array.isArray(data.items) ? data.items : [],
+      cartDiscount: Math.max(0, Math.min(10000, Math.round((Number(data.cartDiscount) || 0) * 100) / 100)),
+      cartNote: String(data.cartNote || '')
+    };
+  }
+
+  function saveCart(cartState) {
+    const normalized = {
+      items: Array.isArray(cartState.items) ? cartState.items : [],
+      cartDiscount: Math.max(0, Math.min(10000, Math.round((Number(cartState.cartDiscount) || 0) * 100) / 100)),
+      cartNote: String(cartState.cartNote || '')
+    };
+    writeJson(STORAGE_KEYS.CART, normalized);
+    return normalized;
+  }
+
+  function clearCart() {
+    return saveCart(DEFAULT_CART_STATE);
+  }
+
+  function setCartMeta(partial = {}) {
+    const cart = getCart();
+    if (partial.cartDiscount !== undefined) {
+      cart.cartDiscount = Math.max(0, Math.min(10000, Math.round((Number(partial.cartDiscount) || 0) * 100) / 100));
+    }
+    if (partial.cartNote !== undefined) {
+      cart.cartNote = String(partial.cartNote || '').slice(0, 250);
+    }
+    return saveCart(cart);
+  }
+
+  function addToCart(itemInput) {
+    const code = extractProductCode(itemInput.code);
+    if (!code) {
+      throw new Error('Codice articolo non valido.');
+    }
+
+    const qty = Math.max(1, Math.min(999, Math.round(Number(itemInput.qty) || 1)));
+    const discount = Math.max(0, Math.min(10000, Math.round((Number(itemInput.discount) || 0) * 100) / 100));
+    const note = String(itemInput.note || '').trim().slice(0, 250);
+
+    // Verifica giacenza residua (già al netto di coda offline E articoli già nel carrello)
+    const existing = findProductByCode(code);
+    if (existing && existing.remaining !== null && existing.remaining !== undefined) {
+      const avail = getMaxPurchasableQty(existing);
+      if (avail <= 0) {
+        throw new Error(`Articolo ${code} esaurito (0 disponibili).`);
+      }
+      if (qty > avail) {
+        throw new Error(`Disponibilità insufficiente per ${code}: massimo ${avail} pezzi.`);
+      }
+    }
+
+    const cart = getCart();
+    // Se l'articolo è già nel carrello senza sconti/note personalizzate di riga, somma la quantità
+    const mergeTarget = discount === 0 && !note
+      ? cart.items.find((it) => it.code === code && (Number(it.discount) || 0) === 0 && !it.note)
+      : null;
+
+    if (mergeTarget) {
+      mergeTarget.qty = Math.min(999, mergeTarget.qty + qty);
+      if (itemInput.unitPrice !== undefined && itemInput.unitPrice !== null) {
+        mergeTarget.unitPrice = itemInput.unitPrice;
+      }
+      if (itemInput.productName) {
+        mergeTarget.productName = String(itemInput.productName).trim();
+      }
+    } else {
+      cart.items.push({
+        id: itemInput.id || generateTxId(),
+        code,
+        productName: String(itemInput.productName || (existing ? existing.name : code)).trim(),
+        unitPrice: itemInput.unitPrice !== undefined
+          ? itemInput.unitPrice
+          : (existing ? existing.price : null),
+        qty,
+        discount,
+        note
+      });
+    }
+
+    saveCart(cart);
+    return cart;
+  }
+
+  function updateCartItemQty(itemId, nextQtyRaw) {
+    const cart = getCart();
+    const idx = cart.items.findIndex((it) => it.id === itemId);
+    if (idx === -1) return cart;
+
+    const item = cart.items[idx];
+    const nextQty = Math.round(Number(nextQtyRaw) || 0);
+    if (nextQty <= 0) {
+      cart.items.splice(idx, 1);
+      if (cart.items.length === 0) {
+        cart.cartDiscount = 0;
+        cart.cartNote = '';
+      }
+      return saveCart(cart);
+    }
+
+    const clampedNext = Math.min(999, nextQty);
+    const delta = clampedNext - item.qty;
+    if (delta > 0) {
+      const existing = findProductByCode(item.code);
+      if (existing && existing.remaining !== null && existing.remaining !== undefined) {
+        const availExtra = getMaxPurchasableQty(existing);
+        if (delta > availExtra) {
+          throw new Error(`Disponibilità insufficiente per ${item.code}: massimo ${item.qty + availExtra} pezzi.`);
+        }
+      }
+    }
+
+    item.qty = clampedNext;
+    return saveCart(cart);
+  }
+
+  function removeCartItem(itemId) {
+    const cart = getCart();
+    cart.items = cart.items.filter((it) => it.id !== itemId);
+    if (cart.items.length === 0) {
+      cart.cartDiscount = 0;
+      cart.cartNote = '';
+    }
+    return saveCart(cart);
+  }
+
+  /**
+   * Converte atomicamente il carrello in righe vendita nella coda offline/sync,
+   * ripartendo eventuale sconto extra sul totale al centesimo senza mai mandare una riga sotto 0 €.
+   */
+  function checkoutCart(options = {}) {
+    const cart = getCart();
+    if (cart.items.length === 0) {
+      throw new Error('Il carrello è vuoto.');
+    }
+
+    const market = String(options.market || '').trim();
+    const date = options.date || todayIsoLocal();
+    const payment = String(options.payment || DEFAULT_PAYMENTS[0]).trim();
+    const extraDiscount = options.cartDiscount !== undefined
+      ? Math.max(0, Math.min(10000, Math.round((Number(options.cartDiscount) || 0) * 100) / 100))
+      : cart.cartDiscount;
+    const cartNote = options.cartNote !== undefined
+      ? String(options.cartNote || '').trim()
+      : String(cart.cartNote || '').trim();
+
+    // Verifica giacenza per codice rispetto al catalogo al netto della sola coda offline
+    const productsAfterQueue = getProductsWithOptimisticStock({ includeCart: false });
+    const stockMap = new Map(
+      productsAfterQueue.map((p) => [String(p.code || '').toUpperCase(), p])
+    );
+
+    const requestedByCode = new Map();
+    for (const it of cart.items) {
+      requestedByCode.set(it.code, (requestedByCode.get(it.code) || 0) + (Number(it.qty) || 0));
+    }
+    for (const [code, totalReq] of requestedByCode.entries()) {
+      const prod = stockMap.get(code);
+      if (prod && prod.remaining !== null && prod.remaining !== undefined) {
+        const avail = getMaxPurchasableQty(prod);
+        if (avail <= 0) {
+          throw new Error(`Articolo ${code} esaurito (0 disponibili).`);
+        }
+        if (totalReq > avail) {
+          throw new Error(`Disponibilità insufficiente per ${code}: richiesti ${totalReq}, disponibili ${avail}.`);
+        }
+      }
+    }
+
+    // Calcola la quota di sconto extra di carrello per ciascuna riga (in centesimi)
+    const lineNetsCents = cart.items.map((it) => {
+      const net = computeSaleTotal(it.unitPrice, it.qty, it.discount);
+      return net === null ? null : Math.round(net * 100);
+    });
+    const sumKnownNetCents = lineNetsCents.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
+    const extraCentsRequested = Math.round(extraDiscount * 100);
+    const extraShareCents = new Array(cart.items.length).fill(0);
+
+    if (extraCentsRequested > 0) {
+      if (sumKnownNetCents > 0) {
+        const distributable = Math.min(extraCentsRequested, sumKnownNetCents);
+        let allocated = 0;
+        for (let i = 0; i < cart.items.length; i++) {
+          const cap = lineNetsCents[i];
+          if (cap && cap > 0) {
+            const share = Math.min(cap, Math.floor((distributable * cap) / sumKnownNetCents));
+            extraShareCents[i] = share;
+            allocated += share;
+          }
+        }
+        let remainder = distributable - allocated;
+        for (let i = cart.items.length - 1; i >= 0 && remainder > 0; i--) {
+          const cap = lineNetsCents[i];
+          if (cap !== null && extraShareCents[i] < cap) {
+            const add = Math.min(remainder, cap - extraShareCents[i]);
+            extraShareCents[i] += add;
+            remainder -= add;
+          }
+        }
+      } else {
+        // Tutti gli articoli hanno prezzo calcolato solo sul foglio: assegna lo sconto alla prima riga
+        extraShareCents[0] = extraCentsRequested;
+      }
+    }
+
+    const queue = getPendingQueue();
+    const createdAt = new Date().toISOString();
+    const entries = cart.items.map((it, idx) => {
+      const rowDiscount = Math.round(((Number(it.discount) || 0) * 100) + extraShareCents[idx]) / 100;
+      const combinedNote = [it.note, cartNote].filter(Boolean).join(' · ').slice(0, 250);
+      return {
+        txId: generateTxId(),
+        date,
+        market,
+        code: it.code,
+        productName: it.productName,
+        unitPrice: it.unitPrice !== undefined ? it.unitPrice : null,
+        qty: Math.max(1, Math.min(999, Math.round(Number(it.qty) || 1))),
+        discount: Math.max(0, Math.min(10000, rowDiscount)),
+        payment,
+        note: combinedNote,
+        createdAt
+      };
+    });
+
+    queue.push(...entries);
+    savePendingQueue(queue);
+    clearCart();
+    return entries;
+  }
+
   /**
    * Restituisce i prodotti con le rimanenze aggiornate in modo ottimistico
-   * sottraendo le quantità presenti nella coda offline non ancora sincronizzata.
+   * sottraendo sia la coda offline non ancora sincronizzata sia gli articoli nel carrello attivo.
    */
-  function getProductsWithOptimisticStock() {
+  function getProductsWithOptimisticStock({ includeCart = true } = {}) {
     const { products } = getCatalogState();
     const queue = getPendingQueue();
-    if (queue.length === 0) return products;
+    const cartItems = includeCart ? getCart().items : [];
+    if (queue.length === 0 && cartItems.length === 0) return products;
 
     const pendingQtyByCode = new Map();
     for (const item of queue) {
@@ -245,14 +528,23 @@ export function createStore(storageBackend) {
       pendingQtyByCode.set(c, (pendingQtyByCode.get(c) || 0) + (Number(item.qty) || 0));
     }
 
-    return products.map((p) => {
-      const delta = pendingQtyByCode.get(String(p.code || '').toUpperCase()) || 0;
-      if (delta === 0) return p;
+    const cartQtyByCode = new Map();
+    for (const item of cartItems) {
+      const c = String(item.code || '').toUpperCase();
+      cartQtyByCode.set(c, (cartQtyByCode.get(c) || 0) + (Number(item.qty) || 0));
+    }
 
-      const updatedSold = (Number(p.sold) || 0) + delta;
+    return products.map((p) => {
+      const codeKey = String(p.code || '').toUpperCase();
+      const pendingDelta = pendingQtyByCode.get(codeKey) || 0;
+      const cartDelta = cartQtyByCode.get(codeKey) || 0;
+      const totalDelta = pendingDelta + cartDelta;
+      if (totalDelta === 0) return p;
+
+      const updatedSold = (Number(p.sold) || 0) + totalDelta;
       const updatedRemaining = p.remaining === null || p.remaining === undefined
         ? null
-        : p.remaining - delta;
+        : p.remaining - totalDelta;
 
       let updatedStatus = p.stockStatus;
       if (updatedRemaining !== null) {
@@ -266,7 +558,8 @@ export function createStore(storageBackend) {
         sold: updatedSold,
         remaining: updatedRemaining,
         stockStatus: updatedStatus,
-        pendingQty: delta
+        pendingQty: pendingDelta,
+        cartQty: cartDelta
       };
     });
   }
@@ -289,6 +582,14 @@ export function createStore(storageBackend) {
     enqueueSale,
     removePendingByTxIds,
     clearPendingQueue,
+    getCart,
+    saveCart,
+    clearCart,
+    setCartMeta,
+    addToCart,
+    updateCartItemQty,
+    removeCartItem,
+    checkoutCart,
     getProductsWithOptimisticStock,
     findProductByCode
   };
