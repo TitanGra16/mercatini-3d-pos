@@ -1,0 +1,125 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createStore,
+  extractProductCode,
+  computeSaleTotal
+} from '../docs/js/store.js';
+import { createApiClient, isValidAppsScriptUrl } from '../docs/js/api.js';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k)
+  };
+}
+
+describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ottimistiche', () => {
+  it('extractProductCode normalizza codici puri, spazi, minuscole, URL con ?code= e rifiuta injection', () => {
+    assert.equal(extractProductCode('3d-001'), '3D-001');
+    assert.equal(extractProductCode('  3D-042  '), '3D-042');
+    assert.equal(extractProductCode('https://example.org/?code=3d-007'), '3D-007');
+    assert.equal(extractProductCode('=IMPORTXML("https://evil.test","/")'), '');
+    assert.equal(extractProductCode('<script>alert(1)</script>'), '');
+    assert.equal(extractProductCode('A'.repeat(40)), '');
+  });
+
+  it('computeSaleTotal calcola correttamente con sconti e non scende sotto zero', () => {
+    assert.equal(computeSaleTotal(3, 2, 0), 6);
+    assert.equal(computeSaleTotal(3, 2, 1.5), 4.5);
+    assert.equal(computeSaleTotal(3, 1, 10), 0);
+    assert.equal(computeSaleTotal(null, 2, 0), null);
+  });
+
+  it('Aggiorna le rimanenze in modo ottimistico quando ci sono vendite in coda offline', () => {
+    const store = createStore(createMemoryStorage());
+    store.saveCatalogState({
+      products: [
+        { code: '3D-001', name: 'Bradipo', price: 3, produced: 9, sold: 4, remaining: 5, minStock: 4, stockStatus: 'Disponibile' },
+        { code: '3D-002', name: 'Camaleonte', price: 3, produced: 10, sold: 9, remaining: 1, minStock: 4, stockStatus: 'Ristampare' }
+      ]
+    });
+
+    // Vendo 2 pezzi di 3D-001 offline -> rimanenza scende a 3 (<= minStock 4 -> "Ristampare")
+    const e1 = store.enqueueSale({ code: '3D-001', qty: 2, payment: 'Contanti' });
+    // Vendo 1 pezzo di 3D-002 offline -> rimanenza scende a 0 -> "Esaurito"
+    const e2 = store.enqueueSale({ code: '3D-002', qty: 1, payment: 'Satispay' });
+
+    const p1 = store.findProductByCode('3D-001');
+    const p2 = store.findProductByCode('3D-002');
+    assert.equal(p1.remaining, 3);
+    assert.equal(p1.pendingQty, 2);
+    assert.equal(p1.stockStatus, 'Ristampare');
+    assert.equal(p2.remaining, 0);
+    assert.equal(p2.stockStatus, 'Esaurito');
+
+    // Dopo la sync rimuoviamo e1 dalla coda
+    store.removePendingByTxIds([e1.txId]);
+    assert.equal(store.getPendingQueue().length, 1);
+    assert.equal(store.getPendingQueue()[0].txId, e2.txId);
+    assert.equal(store.findProductByCode('3D-001').remaining, 5);
+  });
+
+  it('Evita duplicati in coda locale se lo stesso txId viene accodato due volte', () => {
+    const store = createStore(createMemoryStorage());
+    store.enqueueSale({ txId: 'tx_dup_1', code: '3D-001', qty: 1, payment: 'Contanti' });
+    store.enqueueSale({ txId: 'tx_dup_1', code: '3D-001', qty: 1, payment: 'Contanti' });
+    assert.equal(store.getPendingQueue().length, 1);
+  });
+});
+
+describe('PWA API Client — Sicurezza URL, CORS-safe POST e gestione errori', () => {
+  const VALID_URL = 'https://script.google.com/macros/s/AKfycbTestMockDeploymentId123/exec';
+
+  it('isValidAppsScriptUrl accetta solo URL HTTPS Google Apps Script /exec', () => {
+    assert.equal(isValidAppsScriptUrl(VALID_URL), true);
+    assert.equal(isValidAppsScriptUrl('http://script.google.com/macros/s/abc/exec'), false);
+    assert.equal(isValidAppsScriptUrl('https://evil.example.com/macros/s/abc/exec'), false);
+    assert.equal(isValidAppsScriptUrl('https://script.google.com/macros/s/abc/dev'), false);
+    assert.equal(isValidAppsScriptUrl('javascript:alert(1)'), false);
+  });
+
+  it('recordSales invia POST con Content-Type text/plain;charset=utf-8 per evitare CORS preflight', async () => {
+    let capturedUrl = null;
+    let capturedOptions = null;
+
+    const api = createApiClient({
+      fetchFn: async (url, options) => {
+        capturedUrl = url;
+        capturedOptions = options;
+        return {
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, inserted: [{ row: 6, txId: 't1' }], products: [], recentSales: [] })
+        };
+      }
+    });
+
+    const res = await api.recordSales(VALID_URL, '482910', [{ txId: 't1', code: '3D-001', qty: 1 }]);
+    assert.equal(res.ok, true);
+    assert.equal(capturedUrl, VALID_URL);
+    assert.equal(capturedOptions.method, 'POST');
+    assert.equal(capturedOptions.headers['Content-Type'], 'text/plain;charset=utf-8');
+    const body = JSON.parse(capturedOptions.body);
+    assert.equal(body.pin, '482910');
+    assert.equal(body.action, 'recordSales');
+    assert.equal(body.sales.length, 1);
+  });
+
+  it('Rifiuta di inviare il PIN verso host non autorizzati', async () => {
+    let fetchCalled = false;
+    const api = createApiClient({
+      fetchFn: async () => {
+        fetchCalled = true;
+        throw new Error('Non deve mai chiamare fetch!');
+      }
+    });
+
+    await assert.rejects(
+      () => api.ping('https://attacker.example/steal', '482910'),
+      /URL Apps Script non valido/i
+    );
+    assert.equal(fetchCalled, false);
+  });
+});

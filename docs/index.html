@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'"
+  >
+  <meta name="theme-color" content="#c44d23">
+  <meta name="description" content="Cassa rapida e scanner QR offline-first per i mercatini di stampe 3D collegata a Google Sheets.">
+  <title>Mercatini 3D — Cassa QR</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">3D</div>
+        <div class="brand-text">
+          <h1 class="brand-title">Mercatini 3D POS</h1>
+          <span id="header-market" class="brand-market">Nessun mercatino selezionato</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-sync-header" type="button" class="sync-chip hidden" aria-label="Sincronizza vendite in coda">
+          Sincronizza (<span id="pending-count-header">0</span>)
+        </button>
+        <span id="network-pill" class="status-pill is-online">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="network-label">Online</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <div id="setup-banner" class="banner hidden" role="status">
+      <div>
+        <strong>Collega il tuo foglio Google</strong>
+        <span>Inserisci URL Apps Script e PIN per sincronizzare catalogo e vendite.</span>
+      </div>
+      <button id="btn-open-setup" type="button" class="banner-btn">Configura</button>
+    </div>
+
+    <!-- VISTA 1: CASSA -->
+    <section id="view-pos" aria-label="Cassa rapida">
+      <!-- Selezione mercatino del giorno -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Mercatino del giorno</h2>
+          <button id="btn-refresh-catalog" type="button" class="btn btn-secondary">Aggiorna</button>
+        </div>
+        <div class="market-row">
+          <label for="market-select" class="sr-only">Seleziona mercatino</label>
+          <select id="market-select" class="select-field">
+            <option value="">— Nessun mercatino —</option>
+          </select>
+          <button id="btn-toggle-new-market" type="button" class="btn btn-secondary btn-icon" aria-label="Nuovo mercatino">+</button>
+        </div>
+        <form id="new-market-form" class="form-stack hidden" style="margin-top: 10px;">
+          <input id="new-market-name" type="text" class="text-field" placeholder="Nome mercatino (es. Fiera Primavera)" maxlength="80" required>
+          <input id="new-market-place" type="text" class="text-field" placeholder="Luogo (opzionale)" maxlength="80">
+          <button type="submit" class="btn btn-primary">Aggiungi al foglio Google</button>
+        </form>
+      </div>
+
+      <!-- Area Scanner QR -->
+      <div class="card" style="margin-top: 14px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Scanner QR</h2>
+            <p id="scanner-status-text" class="card-subtitle">Inquadra il codice sul cartellino (es. 3D-001)</p>
+          </div>
+          <button id="btn-toggle-scanner" type="button" class="btn btn-primary">Avvia camera</button>
+        </div>
+        <div id="scanner-box" class="scanner-box is-collapsed">
+          <div id="qr-reader"></div>
+          <p id="scanner-placeholder">Premi "Avvia camera" per scansionare i QR oppure cerca un articolo qui sotto.</p>
+        </div>
+        <div id="scanner-controls" class="scanner-controls hidden">
+          <button id="btn-torch" type="button" class="btn btn-secondary hidden">Torcia</button>
+          <button id="btn-stop-scanner" type="button" class="btn btn-secondary">Chiudi camera</button>
+        </div>
+      </div>
+
+      <!-- Scheda vendita attiva -->
+      <div id="active-sale-card" class="card sale-card hidden" style="margin-top: 14px;" aria-live="polite">
+        <div class="product-head">
+          <div>
+            <span id="sale-code" class="code-badge">3D-001</span>
+            <h2 id="sale-name" class="product-name">Articolo</h2>
+            <p id="sale-meta" class="product-meta"></p>
+          </div>
+          <span id="sale-stock-pill" class="stock-pill neutral">Da inserire</span>
+        </div>
+
+        <div class="sale-controls">
+          <div class="control-group">
+            <span class="control-label">Quantità</span>
+            <div class="stepper">
+              <button id="btn-qty-minus" type="button" class="stepper-btn" aria-label="Riduci quantità">−</button>
+              <span id="sale-qty" class="stepper-val">1</span>
+              <button id="btn-qty-plus" type="button" class="stepper-btn" aria-label="Aumenta quantità">+</button>
+            </div>
+          </div>
+          <div class="control-group">
+            <label for="sale-discount" class="control-label">Sconto (€)</label>
+            <input id="sale-discount" type="number" class="text-field" min="0" max="10000" step="0.5" value="0" inputmode="decimal">
+          </div>
+        </div>
+
+        <div id="discount-chips" class="discount-row" role="group" aria-label="Sconti rapidi">
+          <button type="button" class="chip is-active" data-discount="0">Nessuno</button>
+          <button type="button" class="chip" data-discount="1">-1 €</button>
+          <button type="button" class="chip" data-discount="2">-2 €</button>
+          <button type="button" class="chip" data-discount="5">-5 €</button>
+        </div>
+
+        <label for="sale-note" class="sr-only">Nota vendita</label>
+        <input id="sale-note" type="text" class="text-field" placeholder="Nota opzionale (es. regalo, colore...)" maxlength="250">
+
+        <div class="total-bar">
+          <span class="total-label">Totale da incassare</span>
+          <span id="sale-total" class="total-amount">—</span>
+        </div>
+
+        <div id="payment-primary" class="payment-grid"></div>
+        <div id="payment-secondary" class="payment-secondary"></div>
+
+        <button id="btn-cancel-selection" type="button" class="btn btn-secondary" style="width: 100%; margin-top: 10px;">
+          Chiudi scheda
+        </button>
+      </div>
+
+      <!-- Ricerca manuale / Catalogo rapido -->
+      <div class="card" style="margin-top: 14px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Catalogo rapido</h2>
+            <p id="catalog-count" class="card-subtitle">0 articoli in cache</p>
+          </div>
+        </div>
+
+        <div class="search-bar">
+          <label for="search-input" class="sr-only">Cerca per codice o nome</label>
+          <input id="search-input" type="search" class="text-field" placeholder="Cerca codice (3D-001) o nome..." autocomplete="off">
+        </div>
+
+        <div id="category-strip" class="category-strip" role="tablist" aria-label="Filtra per categoria"></div>
+        <div id="catalog-list" class="catalog-list"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 2: STORICO & CODA OFFLINE -->
+    <section id="view-history" class="hidden" aria-label="Coda offline e ultime vendite">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Coda offline da inviare</h2>
+            <p id="pending-subtitle" class="card-subtitle">Tutte le vendite sono sincronizzate</p>
+          </div>
+          <button id="btn-sync-now" type="button" class="btn btn-primary">Sincronizza</button>
+        </div>
+        <div id="pending-list" class="sale-log-list"></div>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Ultime vendite sul foglio</h2>
+            <p class="card-subtitle">Tocca "Annulla" per svuotare solo le celle di input</p>
+          </div>
+        </div>
+        <div id="recent-sales-list" class="sale-log-list"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 3: IMPOSTAZIONI -->
+    <section id="view-settings" class="hidden" aria-label="Impostazioni connessione">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Connessione Google Sheets</h2>
+            <p class="card-subtitle">Salvata solo in locale sul tuo telefono</p>
+          </div>
+        </div>
+
+        <form id="settings-form" class="form-stack">
+          <label class="field-label">
+            URL App Web Apps Script (/exec)
+            <input
+              id="input-api-url"
+              type="url"
+              class="text-field"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              autocomplete="off"
+              required
+            >
+            <span class="field-hint">Lo trovi in Google Sheets → Estensioni → Apps Script → Gestisci deployment.</span>
+          </label>
+
+          <label class="field-label">
+            PIN di sicurezza (API_PIN)
+            <input
+              id="input-api-pin"
+              type="password"
+              class="text-field"
+              placeholder="Es. 482910"
+              autocomplete="off"
+              inputmode="numeric"
+              required
+            >
+            <span class="field-hint">Il PIN generato da setupPin() nelle Proprietà dello script.</span>
+          </label>
+
+          <div class="toggle-row">
+            <span>Suono bip alla scansione</span>
+            <input id="toggle-sound" type="checkbox" checked>
+          </div>
+
+          <div class="toggle-row">
+            <span>Vibrazione alla conferma</span>
+            <input id="toggle-vibrate" type="checkbox" checked>
+          </div>
+
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="submit" class="btn btn-primary" style="flex: 1;">Salva e aggiorna catalogo</button>
+            <button id="btn-test-connection" type="button" class="btn btn-secondary">Testa ping</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <div class="card-header">
+          <h2 class="card-title">Stato sincronizzazione</h2>
+        </div>
+        <p id="settings-sync-info" class="card-subtitle">Nessuna sincronizzazione eseguita.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navigazione principale">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-item is-active" data-view="pos">
+        <span>Cassa</span>
+      </button>
+      <button type="button" class="nav-item" data-view="history">
+        <span>Storico</span>
+        <span id="nav-pending-badge" class="nav-badge hidden">0</span>
+      </button>
+      <a href="./labels.html" class="nav-item">
+        <span>Etichette QR</span>
+      </a>
+      <button type="button" class="nav-item" data-view="settings">
+        <span>Impostazioni</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

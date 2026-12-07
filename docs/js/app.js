@@ -1,0 +1,809 @@
+/**
+ * Controller principale della PWA Mercatini 3D POS.
+ * Costruzione DOM 100% sicura (solo createElement + textContent, zero innerHTML).
+ */
+import {
+  createStore,
+  extractProductCode,
+  computeSaleTotal,
+  todayIsoLocal
+} from './store.js';
+import { createApiClient, isValidAppsScriptUrl } from './api.js';
+
+const store = createStore();
+const api = createApiClient();
+
+const uiState = {
+  activeView: 'pos',
+  selectedCode: null,
+  qty: 1,
+  discount: 0,
+  selectedCategory: 'Tutti',
+  searchQuery: '',
+  isSyncing: false,
+  isRecording: false,
+  scannerController: null
+};
+
+/* ============================================================================
+ * HELPER DOM SICURI (ZERO innerHTML)
+ * ============================================================================ */
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function clearNode(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined || val === null || val === false) continue;
+    if (key === 'className') node.className = val;
+    else if (key === 'text') node.textContent = String(val);
+    else if (key.startsWith('on') && typeof val === 'function') {
+      node.addEventListener(key.slice(2).toLowerCase(), val);
+    } else if (key.startsWith('data-')) {
+      node.setAttribute(key, String(val));
+    } else {
+      node.setAttribute(key, val === true ? '' : String(val));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+function formatEur(val) {
+  if (val === null || val === undefined || isNaN(Number(val))) return 'Prezzo n/d';
+  return Number(val).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+}
+
+let toastTimer = null;
+function showToast(message, type = 'default') {
+  const node = $('toast');
+  node.textContent = message;
+  node.className = 'toast is-visible' + (type !== 'default' ? ` is-${type}` : '');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    node.classList.remove('is-visible');
+  }, 3000);
+}
+
+function triggerFeedback(kind = 'ok') {
+  const settings = store.getSettings();
+  if (settings.vibrateEnabled && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(kind === 'ok' ? 60 : [80, 40, 80]);
+  }
+  if (!settings.soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = kind === 'ok' ? 880 : 320;
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.15);
+  } catch (_) {
+    // Audio bloccato o non supportato
+  }
+}
+
+/* ============================================================================
+ * NAVIGAZIONE & STATO RETE
+ * ============================================================================ */
+
+function switchView(viewName) {
+  uiState.activeView = viewName;
+  for (const name of ['pos', 'history', 'settings']) {
+    const section = $(`view-${name}`);
+    if (section) section.classList.toggle('hidden', name !== viewName);
+  }
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-view') === viewName);
+  });
+  if (viewName !== 'pos' && uiState.scannerController) {
+    uiState.scannerController.stop().catch(() => {});
+  }
+  if (viewName === 'history') renderHistory();
+  if (viewName === 'settings') renderSettings();
+}
+
+function renderNetworkStatus() {
+  const online = navigator.onLine;
+  const pill = $('network-pill');
+  const label = $('network-label');
+  pill.classList.toggle('is-online', online);
+  pill.classList.toggle('is-offline', !online);
+  label.textContent = online ? 'Online' : 'Offline';
+}
+
+function renderPendingBadges() {
+  const count = store.getPendingQueue().length;
+  $('pending-count-header').textContent = String(count);
+  $('btn-sync-header').classList.toggle('hidden', count === 0);
+
+  const navBadge = $('nav-pending-badge');
+  navBadge.textContent = String(count);
+  navBadge.classList.toggle('hidden', count === 0);
+}
+
+/* ============================================================================
+ * RENDERING MERCATINI, CATALOGO E SCHEDA VENDITA
+ * ============================================================================ */
+
+function stockPillClass(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'disponibile') return 'ok';
+  if (s === 'ristampare') return 'warn';
+  if (s === 'esaurito') return 'danger';
+  return 'neutral';
+}
+
+function stockPillLabel(product) {
+  if (product.remaining === null || product.remaining === undefined) {
+    return product.stockStatus || 'Da inserire';
+  }
+  const suffix = product.pendingQty ? ` (${product.pendingQty} in coda)` : '';
+  return `Rim: ${product.remaining}${suffix}`;
+}
+
+function renderHeaderAndMarkets() {
+  const settings = store.getSettings();
+  const { markets } = store.getCatalogState();
+  const select = $('market-select');
+
+  clearNode(select);
+  select.appendChild(el('option', { value: '', text: '— Nessun mercatino —' }));
+
+  const names = new Set();
+  for (const m of markets) {
+    names.add(m.name);
+    const label = m.date ? `${m.name} (${m.date})` : m.name;
+    select.appendChild(el('option', { value: m.name, text: label }));
+  }
+  if (settings.activeMarket && !names.has(settings.activeMarket)) {
+    select.appendChild(el('option', { value: settings.activeMarket, text: settings.activeMarket }));
+  }
+
+  select.value = settings.activeMarket || '';
+  $('header-market').textContent = settings.activeMarket || 'Nessun mercatino selezionato';
+
+  const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+  $('setup-banner').classList.toggle('hidden', configured);
+}
+
+function renderCatalog() {
+  const products = store.getProductsWithOptimisticStock();
+  $('catalog-count').textContent = `${products.length} articoli in cache`;
+
+  // Categorie
+  const categories = ['Tutti', ...new Set(products.map((p) => p.category).filter(Boolean))];
+  const strip = $('category-strip');
+  clearNode(strip);
+  for (const cat of categories) {
+    strip.appendChild(
+      el('button', {
+        type: 'button',
+        className: 'chip' + (uiState.selectedCategory === cat ? ' is-active' : ''),
+        text: cat,
+        onClick: () => {
+          uiState.selectedCategory = cat;
+          renderCatalog();
+        }
+      })
+    );
+  }
+
+  const query = uiState.searchQuery.trim().toLowerCase();
+  const filtered = products.filter((p) => {
+    if (uiState.selectedCategory !== 'Tutti' && p.category !== uiState.selectedCategory) {
+      return false;
+    }
+    if (!query) return true;
+    return (
+      String(p.code).toLowerCase().includes(query) ||
+      String(p.name).toLowerCase().includes(query) ||
+      String(p.variant || '').toLowerCase().includes(query)
+    );
+  });
+
+  const list = $('catalog-list');
+  clearNode(list);
+
+  if (filtered.length === 0) {
+    list.appendChild(
+      el('div', {
+        className: 'empty-state',
+        text: products.length === 0
+          ? 'Nessun articolo in cache. Configura la connessione e premi "Aggiorna".'
+          : 'Nessun articolo corrisponde alla ricerca.'
+      })
+    );
+    return;
+  }
+
+  for (const product of filtered) {
+    const subParts = [product.code];
+    if (product.variant) subParts.push(product.variant);
+
+    const itemBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'catalog-item' + (uiState.selectedCode === product.code ? ' is-selected' : ''),
+        onClick: () => selectProduct(product.code)
+      },
+      el(
+        'div',
+        { className: 'catalog-item-main' },
+        el('div', { className: 'catalog-item-title', text: product.name || product.code }),
+        el('div', { className: 'catalog-item-sub', text: subParts.join(' · ') })
+      ),
+      el(
+        'div',
+        { className: 'catalog-item-right' },
+        el('span', { className: 'price-tag', text: formatEur(product.price) }),
+        el('span', {
+          className: `stock-pill ${stockPillClass(product.stockStatus)}`,
+          text: stockPillLabel(product)
+        })
+      )
+    );
+    list.appendChild(itemBtn);
+  }
+}
+
+function selectProduct(rawCode) {
+  const code = extractProductCode(rawCode);
+  if (!code) {
+    showToast('Codice QR non riconosciuto.', 'error');
+    triggerFeedback('error');
+    return;
+  }
+
+  const product = store.findProductByCode(code);
+  uiState.selectedCode = code;
+  uiState.qty = 1;
+  uiState.discount = 0;
+  $('sale-discount').value = '0';
+  $('sale-note').value = '';
+
+  if (!product) {
+    showToast(`Codice ${code} non trovato nel catalogo in cache.`, 'error');
+    triggerFeedback('error');
+  } else {
+    triggerFeedback('ok');
+  }
+
+  renderActiveSaleCard();
+  renderCatalog();
+
+  const card = $('active-sale-card');
+  if (card && typeof card.scrollIntoView === 'function') {
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function paymentButtonClass(label) {
+  const lower = String(label || '').toLowerCase();
+  if (lower.includes('contant')) return 'pay-cash';
+  if (lower.includes('pos') || lower.includes('carta')) return 'pay-pos';
+  if (lower.includes('satispay')) return 'pay-satispay';
+  return 'pay-other';
+}
+
+function renderActiveSaleCard() {
+  const card = $('active-sale-card');
+  if (!uiState.selectedCode) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  const product = store.findProductByCode(uiState.selectedCode) || {
+    code: uiState.selectedCode,
+    name: 'Articolo non in catalogo',
+    category: '',
+    variant: '',
+    price: null,
+    remaining: null,
+    stockStatus: 'Sconosciuto'
+  };
+
+  card.classList.remove('hidden');
+  $('sale-code').textContent = product.code;
+  $('sale-name').textContent = product.name;
+  $('sale-meta').textContent = [
+    product.variant,
+    product.price !== null ? `Listino ${formatEur(product.price)}` : 'Prezzo non impostato sul foglio'
+  ].filter(Boolean).join(' · ');
+
+  const pill = $('sale-stock-pill');
+  pill.className = `stock-pill ${stockPillClass(product.stockStatus)}`;
+  pill.textContent = stockPillLabel(product);
+
+  $('sale-qty').textContent = String(uiState.qty);
+
+  document.querySelectorAll('#discount-chips .chip').forEach((chip) => {
+    chip.classList.toggle('is-active', Number(chip.getAttribute('data-discount')) === uiState.discount);
+  });
+
+  const total = computeSaleTotal(product.price, uiState.qty, uiState.discount);
+  $('sale-total').textContent = total !== null ? formatEur(total) : 'Calcolato sul foglio';
+
+  // Pulsanti di pagamento dinamici da Costi & Parametri!F6:F10
+  const { paymentMethods } = store.getCatalogState();
+  const primaryWrap = $('payment-primary');
+  const secondaryWrap = $('payment-secondary');
+  clearNode(primaryWrap);
+  clearNode(secondaryWrap);
+
+  const primaryMethods = paymentMethods.slice(0, 3);
+  const secondaryMethods = paymentMethods.slice(3);
+
+  for (const method of primaryMethods) {
+    primaryWrap.appendChild(
+      el('button', {
+        type: 'button',
+        className: `pay-btn ${paymentButtonClass(method)}`,
+        disabled: uiState.isRecording,
+        text: method,
+        onClick: () => handleRecordSale(method)
+      })
+    );
+  }
+
+  secondaryWrap.classList.toggle('hidden', secondaryMethods.length === 0);
+  for (const method of secondaryMethods) {
+    secondaryWrap.appendChild(
+      el('button', {
+        type: 'button',
+        className: 'pay-btn pay-other',
+        disabled: uiState.isRecording,
+        text: method,
+        onClick: () => handleRecordSale(method)
+      })
+    );
+  }
+}
+
+/* ============================================================================
+ * AZIONI VENDITA, SINCRONIZZAZIONE E ANNULLAMENTO
+ * ============================================================================ */
+
+async function handleRecordSale(paymentMethod) {
+  if (uiState.isRecording || !uiState.selectedCode) return;
+
+  const settings = store.getSettings();
+  const product = store.findProductByCode(uiState.selectedCode);
+  const entry = store.enqueueSale({
+    date: todayIsoLocal(),
+    market: settings.activeMarket,
+    code: uiState.selectedCode,
+    productName: product ? product.name : uiState.selectedCode,
+    unitPrice: product ? product.price : null,
+    qty: uiState.qty,
+    discount: uiState.discount,
+    payment: paymentMethod,
+    note: $('sale-note').value
+  });
+
+  // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
+  uiState.selectedCode = null;
+  uiState.qty = 1;
+  uiState.discount = 0;
+  renderActiveSaleCard();
+  renderCatalog();
+  renderPendingBadges();
+  triggerFeedback('ok');
+
+  const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+  if (!canSendNow) {
+    showToast(`Salvato offline (${entry.code} · ${paymentMethod}). Sincronizza quando torna rete.`, 'default');
+    return;
+  }
+
+  await syncPendingSales({ silentSuccessLabel: `Registrato: ${entry.code} (${paymentMethod})` });
+}
+
+async function syncPendingSales({ silentSuccessLabel } = {}) {
+  if (uiState.isSyncing) return;
+  const settings = store.getSettings();
+  const queue = store.getPendingQueue();
+  if (queue.length === 0) {
+    showToast('Nessuna vendita in coda da sincronizzare.');
+    return;
+  }
+  if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
+    showToast('Configura URL Apps Script e PIN nelle Impostazioni.', 'error');
+    return;
+  }
+
+  uiState.isSyncing = true;
+  renderPendingBadges();
+  try {
+    const res = await api.recordSales(settings.apiUrl, settings.pin, queue);
+    const doneIds = [
+      ...(res.inserted || []).map((x) => x.txId),
+      ...(res.skippedDuplicates || []).map((x) => x.txId)
+    ].filter(Boolean);
+
+    store.removePendingByTxIds(doneIds);
+    store.saveCatalogState({
+      products: res.products,
+      recentSales: res.recentSales
+    });
+
+    const msg = silentSuccessLabel && queue.length === 1
+      ? silentSuccessLabel
+      : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
+    showToast(msg, 'success');
+  } catch (err) {
+    showToast(`Offline / errore invio: vendite salvate in coda locale. (${err.message})`, 'error');
+  } finally {
+    uiState.isSyncing = false;
+    renderPendingBadges();
+    renderCatalog();
+    if (uiState.activeView === 'history') renderHistory();
+  }
+}
+
+async function refreshBootstrap({ showFeedback = true } = {}) {
+  const settings = store.getSettings();
+  if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
+    if (showFeedback) showToast('Configura prima URL Apps Script e PIN.', 'error');
+    return false;
+  }
+  if (!navigator.onLine) {
+    if (showFeedback) showToast('Sei offline: uso il catalogo salvato in cache.', 'default');
+    return false;
+  }
+
+  const btn = $('btn-refresh-catalog');
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api.fetchBootstrap(settings.apiUrl, settings.pin);
+    store.saveCatalogState({
+      products: data.products,
+      markets: data.markets,
+      paymentMethods: data.paymentMethods,
+      recentSales: data.recentSales,
+      spreadsheetName: data.spreadsheetName
+    });
+    renderHeaderAndMarkets();
+    renderCatalog();
+    renderActiveSaleCard();
+    if (uiState.activeView === 'history') renderHistory();
+    if (uiState.activeView === 'settings') renderSettings();
+    if (showFeedback) {
+      showToast(`Catalogo aggiornato: ${data.products.length} articoli.`, 'success');
+    }
+    return true;
+  } catch (err) {
+    if (showFeedback) showToast(`Errore aggiornamento: ${err.message}`, 'error');
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleUndoRemoteSale(sale) {
+  const settings = store.getSettings();
+  if (!navigator.onLine) {
+    showToast('Serve connessione per annullare una vendita già sul foglio.', 'error');
+    return;
+  }
+  if (!window.confirm(`Annullare la vendita ${sale.code} (${sale.name || ''}, riga ${sale.row})?`)) {
+    return;
+  }
+  try {
+    const res = await api.undoSale(settings.apiUrl, settings.pin, {
+      row: sale.row,
+      code: sale.code
+    });
+    store.saveCatalogState({
+      products: res.products,
+      recentSales: res.recentSales
+    });
+    renderCatalog();
+    renderHistory();
+    showToast(`Vendita ${sale.code} annullata (riga ${sale.row} liberata).`, 'success');
+  } catch (err) {
+    showToast(`Impossibile annullare: ${err.message}`, 'error');
+  }
+}
+
+/* ============================================================================
+ * RENDERING STORICO & IMPOSTAZIONI
+ * ============================================================================ */
+
+function renderHistory() {
+  const queue = store.getPendingQueue();
+  const pendingWrap = $('pending-list');
+  clearNode(pendingWrap);
+
+  $('pending-subtitle').textContent = queue.length === 0
+    ? 'Tutte le vendite sono sincronizzate'
+    : `${queue.length} vendite in attesa di invio`;
+  $('btn-sync-now').disabled = queue.length === 0 || uiState.isSyncing;
+
+  if (queue.length === 0) {
+    pendingWrap.appendChild(el('div', { className: 'empty-state', text: 'Nessuna vendita in coda offline.' }));
+  } else {
+    for (const item of queue) {
+      const total = computeSaleTotal(item.unitPrice, item.qty, item.discount);
+      pendingWrap.appendChild(
+        el(
+          'div',
+          { className: 'sale-log-item is-pending' },
+          el(
+            'div',
+            {},
+            el('strong', { text: `${item.code} · ${item.productName || ''}` }),
+            el('div', {
+              className: 'sale-log-meta',
+              text: `Qtà ${item.qty} · ${item.payment}${total !== null ? ' · ' + formatEur(total) : ''}${item.market ? ' · ' + item.market : ''}`
+            })
+          ),
+          el('button', {
+            type: 'button',
+            className: 'undo-btn',
+            text: 'Rimuovi',
+            onClick: () => {
+              store.removePendingByTxIds([item.txId]);
+              renderPendingBadges();
+              renderCatalog();
+              renderHistory();
+              showToast('Vendita rimossa dalla coda locale.');
+            }
+          })
+        )
+      );
+    }
+  }
+
+  const { recentSales } = store.getCatalogState();
+  const recentWrap = $('recent-sales-list');
+  clearNode(recentWrap);
+
+  if (recentSales.length === 0) {
+    recentWrap.appendChild(el('div', { className: 'empty-state', text: 'Nessuna vendita recente in cache.' }));
+  } else {
+    for (const sale of recentSales) {
+      recentWrap.appendChild(
+        el(
+          'div',
+          { className: 'sale-log-item' },
+          el(
+            'div',
+            {},
+            el('strong', { text: `${sale.code} · ${sale.name || ''}` }),
+            el('div', {
+              className: 'sale-log-meta',
+              text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}`
+            })
+          ),
+          el('button', {
+            type: 'button',
+            className: 'undo-btn',
+            text: 'Annulla',
+            onClick: () => handleUndoRemoteSale(sale)
+          })
+        )
+      );
+    }
+  }
+}
+
+function renderSettings() {
+  const settings = store.getSettings();
+  const catalog = store.getCatalogState();
+
+  $('input-api-url').value = settings.apiUrl;
+  $('input-api-pin').value = settings.pin;
+  $('toggle-sound').checked = settings.soundEnabled;
+  $('toggle-vibrate').checked = settings.vibrateEnabled;
+
+  $('settings-sync-info').textContent = catalog.lastSync
+    ? `Foglio: ${catalog.spreadsheetName || 'Gestione Mercatini 3D'} · Ultimo aggiornamento: ${new Date(catalog.lastSync).toLocaleString('it-IT')} (${catalog.products.length} articoli)`
+    : 'Nessuna sincronizzazione eseguita.';
+}
+
+/* ============================================================================
+ * EVENT LISTENERS & AVVIO
+ * ============================================================================ */
+
+function bindEvents() {
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
+  });
+
+  $('btn-open-setup').addEventListener('click', () => switchView('settings'));
+  $('btn-refresh-catalog').addEventListener('click', () => refreshBootstrap({ showFeedback: true }));
+  $('btn-sync-header').addEventListener('click', () => syncPendingSales());
+  $('btn-sync-now').addEventListener('click', () => syncPendingSales());
+
+  $('market-select').addEventListener('change', (e) => {
+    store.saveSettings({ activeMarket: e.target.value });
+    renderHeaderAndMarkets();
+  });
+
+  $('btn-toggle-new-market').addEventListener('click', () => {
+    $('new-market-form').classList.toggle('hidden');
+  });
+
+  $('new-market-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('new-market-name').value.trim();
+    const place = $('new-market-place').value.trim();
+    if (!name) return;
+
+    const settings = store.getSettings();
+    if (!navigator.onLine || !isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
+      store.saveSettings({ activeMarket: name });
+      $('new-market-form').reset();
+      $('new-market-form').classList.add('hidden');
+      renderHeaderAndMarkets();
+      showToast(`Mercatino "${name}" impostato in locale.`);
+      return;
+    }
+
+    try {
+      const res = await api.addMarket(settings.apiUrl, settings.pin, {
+        name,
+        date: todayIsoLocal(),
+        place
+      });
+      store.saveCatalogState({ markets: res.markets });
+      store.saveSettings({ activeMarket: res.market.name });
+      $('new-market-form').reset();
+      $('new-market-form').classList.add('hidden');
+      renderHeaderAndMarkets();
+      showToast(`Mercatino "${res.market.name}" pronto sul foglio!`, 'success');
+    } catch (err) {
+      showToast(`Errore creazione mercatino: ${err.message}`, 'error');
+    }
+  });
+
+  $('search-input').addEventListener('input', (e) => {
+    uiState.searchQuery = e.target.value;
+    renderCatalog();
+  });
+
+  $('search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const exact = extractProductCode(e.target.value);
+      if (exact && store.findProductByCode(exact)) {
+        selectProduct(exact);
+      }
+    }
+  });
+
+  $('btn-qty-minus').addEventListener('click', () => {
+    uiState.qty = Math.max(1, uiState.qty - 1);
+    renderActiveSaleCard();
+  });
+
+  $('btn-qty-plus').addEventListener('click', () => {
+    uiState.qty = Math.min(999, uiState.qty + 1);
+    renderActiveSaleCard();
+  });
+
+  $('sale-discount').addEventListener('input', (e) => {
+    const val = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
+    uiState.discount = val;
+    renderActiveSaleCard();
+  });
+
+  document.querySelectorAll('#discount-chips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      uiState.discount = Number(chip.getAttribute('data-discount')) || 0;
+      $('sale-discount').value = String(uiState.discount);
+      renderActiveSaleCard();
+    });
+  });
+
+  $('btn-cancel-selection').addEventListener('click', () => {
+    uiState.selectedCode = null;
+    renderActiveSaleCard();
+    renderCatalog();
+  });
+
+  $('settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const apiUrl = $('input-api-url').value.trim();
+    const pin = $('input-api-pin').value.trim();
+
+    if (!isValidAppsScriptUrl(apiUrl)) {
+      showToast('URL non valido: deve iniziare con https://script.google.com/macros/s/... e finire con /exec', 'error');
+      return;
+    }
+
+    store.saveSettings({
+      apiUrl,
+      pin,
+      soundEnabled: $('toggle-sound').checked,
+      vibrateEnabled: $('toggle-vibrate').checked
+    });
+
+    renderHeaderAndMarkets();
+    const ok = await refreshBootstrap({ showFeedback: true });
+    if (ok) switchView('pos');
+  });
+
+  $('btn-test-connection').addEventListener('click', async () => {
+    const apiUrl = $('input-api-url').value.trim();
+    const pin = $('input-api-pin').value.trim();
+    try {
+      const res = await api.ping(apiUrl, pin);
+      showToast(`Connessione OK: ${res.spreadsheetName}`, 'success');
+    } catch (err) {
+      showToast(`Ping fallito: ${err.message}`, 'error');
+    }
+  });
+
+  // Fallback scanner button finché non viene caricato il modulo scanner.js
+  $('btn-toggle-scanner').addEventListener('click', async () => {
+    if (!uiState.scannerController) {
+      showToast('Modulo scanner fotocamera in caricamento...');
+      return;
+    }
+    await uiState.scannerController.toggle();
+  });
+
+  $('btn-stop-scanner').addEventListener('click', async () => {
+    if (uiState.scannerController) {
+      await uiState.scannerController.stop();
+    }
+  });
+
+  window.addEventListener('online', () => {
+    renderNetworkStatus();
+    if (store.getPendingQueue().length > 0) {
+      showToast('Connessione tornata! Premi "Sincronizza" per inviare la coda.', 'success');
+    }
+  });
+
+  window.addEventListener('offline', () => {
+    renderNetworkStatus();
+    showToast('Sei offline: le vendite verranno salvate localmente.');
+  });
+}
+
+/**
+ * Permette al modulo scanner.js (Commit successivo) di agganciarsi senza accoppiamento forte.
+ */
+export function registerScannerController(controller) {
+  uiState.scannerController = controller;
+}
+
+export function onQrCodeDetected(rawText) {
+  selectProduct(rawText);
+}
+
+function init() {
+  bindEvents();
+  renderNetworkStatus();
+  renderPendingBadges();
+  renderHeaderAndMarkets();
+  renderCatalog();
+
+  const settings = store.getSettings();
+  if (navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && settings.pin) {
+    refreshBootstrap({ showFeedback: false });
+  }
+}
+
+init();
