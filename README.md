@@ -30,12 +30,11 @@ Segui la guida passo passo in [`apps-script/SETUP.md`](apps-script/SETUP.md):
 - Esegui `setupPin()` per generare il tuo `API_PIN` segreto e `testLetturaCatalogo()` per verificare la lettura dei 65 articoli.
 - Pubblica come **App web** (*Esegui come: Io*, *Chi ha accesso: Chiunque*) e copia l'URL `/exec`.
 
-### 2. Attiva GitHub Pages (Frontend HTTPS)
-1. Su GitHub apri questo repository → **Settings → Pages**.
-2. Sotto **Build and deployment → Source** seleziona **Deploy from a branch**.
-3. Scegli branch **`Main`** e cartella **`/docs`**, poi clicca **Save**.
-4. Dopo ~1 minuto la tua PWA sarà online in HTTPS su:
-   `https://titangra16.github.io/mercatini-3d-pos/`
+### 2. GitHub Pages & Demo Live (Frontend HTTPS)
+La PWA è pubblicata su GitHub Pages dal branch **`Main`**, cartella **`/docs`**:
+- **App di produzione**: `https://titangra16.github.io/mercatini-3d-pos/`
+- **Demo interattiva (senza foglio Google)**: `https://titangra16.github.io/mercatini-3d-pos/?demo=1`  
+  Include un catalogo di esempio (10 articoli), simulazione scansione QR, cassa one-tap, storico con annullamento e anteprima stampa etichette QR A4.
 
 ### 3. Configura sullo smartphone
 1. Apri l'URL GitHub Pages dal telefono e aggiungilo alla **Schermata Home**.
