@@ -45,6 +45,27 @@ class MockRange {
     return this;
   }
 
+  getFormula() {
+    return this.sheet.getCellFormula(this.row, this.col) || '';
+  }
+
+  getFormulas() {
+    const out = [];
+    for (let r = 0; r < this.numRows; r++) {
+      const line = [];
+      for (let c = 0; c < this.numCols; c++) {
+        line.push(this.sheet.getCellFormula(this.row + r, this.col + c) || '');
+      }
+      out.push(line);
+    }
+    return out;
+  }
+
+  setFormula(formula) {
+    this.sheet.setCellFormula(this.row, this.col, formula);
+    return this;
+  }
+
   clearContent() {
     for (let r = 0; r < this.numRows; r++) {
       for (let c = 0; c < this.numCols; c++) {
@@ -168,7 +189,8 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
   const sampleProducts = [
     [6, '3D-001', 'Bradipo Articolato', 'Mini Animali Articolati', 'PLA', 'Grigio / Azzurro', 3, 9, 6, 3, 4, 'Ristampare'],
     [7, '3D-002', 'Camaleonte Flexi', 'Mini Animali Articolati', 'PLA', 'Verde', 3, 12, 0, 12, 4, 'Disponibile'],
-    [8, '3D-003', 'Apina (BabyBee)', 'Mini Animali Articolati', 'PLA Silk / Multicolore', 'Giallo / Nero', '', '', 0, '', 4, 'Da inserire']
+    [8, '3D-003', 'Apina (BabyBee)', 'Mini Animali Articolati', 'PLA Silk / Multicolore', 'Giallo / Nero', '', '', 0, '', 4, 'Da inserire'],
+    [9, '3D-004', 'Squalo Articolato', 'Mini Animali Articolati', 'PLA', 'Blu', 3, 10, 0, 10, 4, 'Disponibile']
   ];
   for (const [r, code, name, cat, mat, variant, price, prod, sold, rem, minS, status] of sampleProducts) {
     catalogo.setCellValue(r, 1, code);
@@ -236,8 +258,14 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
   // LockService mock con contatori per verificare rilascio garantito
   const lockStats = { acquired: 0, released: 0, currentlyHeld: false };
 
-  // Simula ricalcolo formule di Catalogo & Magazzino al flush()
+  // Simula ricalcolo formule di Catalogo & Magazzino e Registro Vendite al flush()
   function recalculateFormulas() {
+    const nameByCode = new Map();
+    for (let r = 6; r <= 125; r++) {
+      const code = String(catalogo.getCellValue(r, 1) || '').trim().toUpperCase();
+      if (code) nameByCode.set(code, String(catalogo.getCellValue(r, 2) || '').trim());
+    }
+
     const totalRow = (() => {
       for (let r = vendite.getLastRow(); r >= 5; r--) {
         if (String(vendite.getCellValue(r, 1)).trim().toUpperCase() === 'TOTALI') return r;
@@ -247,6 +275,11 @@ export function createGasTestEnv({ pin = '482910', salesRows = 300 } = {}) {
     const soldByCode = new Map();
     for (let r = 5; r < totalRow; r++) {
       const code = String(vendite.getCellValue(r, 3) || '').trim().toUpperCase();
+      // Ricalcola D solo se la cella contiene davvero una formula (come Google Sheets!)
+      if (vendite.getCellFormula(r, 4)) {
+        const computedName = code ? (nameByCode.get(code) || 'Codice non trovato') : '';
+        vendite.cells.set(vendite.key(r, 4), computedName);
+      }
       if (!code) continue;
       const qty = Number(vendite.getCellValue(r, 6) || 0);
       soldByCode.set(code, (soldByCode.get(code) || 0) + qty);

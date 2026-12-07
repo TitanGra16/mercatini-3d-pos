@@ -18,7 +18,7 @@ describe('Backend Google Apps Script — Test funzionali e integrità foglio', (
     const res = env.callGet({ pin: VALID_PIN });
 
     assert.equal(res.ok, true);
-    assert.equal(res.products.length, 3);
+    assert.equal(res.products.length, 4);
     assert.equal(res.products[0].code, '3D-001');
     assert.equal(res.products[0].remaining, 3);
     assert.equal(res.products[2].price, null);
@@ -200,5 +200,52 @@ describe('Backend Google Apps Script — Test funzionali e integrità foglio', (
     assert.ok(mercatini.getCellFormula(6, 6));
     assert.ok(mercatini.getCellFormula(6, 7));
     assert.ok(mercatini.getCellFormula(6, 8));
+  });
+
+  it('Regressione D5: se D5 aveva testo fisso "Bradipo Articolato" senza formula, undoSale e recordSales ripristinano la formula e 3D-004 mostra "Squalo Articolato"', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    // Simula il bug esatto del foglio originale: D5 ha testo hardcoded invece della formula INDEX/MATCH
+    vendite.setCellValue(5, 4, 'Bradipo Articolato');
+    assert.equal(vendite.getCellFormula(5, 4), null);
+
+    // 1. Annulla la riga 5 (3D-001): deve svuotare D5 ripristinando la formula
+    const undone = env.callPost({
+      pin: VALID_PIN,
+      action: 'undoSale',
+      row: 5,
+      code: '3D-001'
+    });
+    assert.equal(undone.ok, true);
+    assert.ok(vendite.getCellFormula(5, 4), 'La formula in D5 deve essere ripristinata dopo undoSale');
+    assert.equal(vendite.getCellValue(5, 4), '', 'D5 deve svuotarsi quando C5 è vuota');
+
+    // 2. Registra una nuova vendita 3D-004 che riutilizza la riga 5
+    const sale = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'tx-squalo', date: '2026-12-06', market: 'Tussio', code: '3D-004', qty: 1, payment: 'Contanti' }]
+    });
+    assert.equal(sale.ok, true);
+    assert.equal(sale.inserted[0].row, 5);
+    assert.equal(vendite.getCellValue(5, 4), 'Squalo Articolato');
+    assert.equal(sale.recentSales[0].code, '3D-004');
+    assert.equal(sale.recentSales[0].name, 'Squalo Articolato');
+  });
+
+  it('riparaFormuleRegistroVendite ripara tutte le celle formula corrotte senza toccare le altre', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN, salesRows: 10 });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    // Corrompe D5 (testo fisso) e G7 (valore fisso)
+    vendite.setCellValue(5, 4, 'Bradipo Articolato');
+    vendite.setCellValue(7, 7, 999);
+    assert.equal(vendite.getCellFormula(5, 4), null);
+    assert.equal(vendite.getCellFormula(7, 7), null);
+
+    const repaired = env.context.riparaFormuleRegistroVendite();
+    assert.equal(repaired, 2);
+    assert.match(vendite.getCellFormula(5, 4), /INDEX\('Catalogo & Magazzino'!\$B\$6:\$B\$125/);
+    assert.match(vendite.getCellFormula(7, 7), /INDEX\('Catalogo & Magazzino'!\$J\$6:\$J\$125/);
   });
 });

@@ -382,6 +382,8 @@ function recordSales_(ss, salesList) {
     sheet.getRange(targetRow, 6).setValue(qty);
     sheet.getRange(targetRow, 8).setValue(discount);
     sheet.getRange(targetRow, 12, 1, 2).setValues([[payment, note]]);
+    // Auto-riparazione: se una cella formula (es. D5) conteneva testo fisso, ripristina la formula
+    ensureSalesRowFormulas_(ss, sheet, targetRow);
 
     if (txId) {
       processedSet.add(txId);
@@ -436,6 +438,8 @@ function undoSale_(ss, payload) {
   sheet.getRange(rowNum, 6).clearContent();
   sheet.getRange(rowNum, 8).clearContent();
   sheet.getRange(rowNum, 12, 1, 2).clearContent();
+  // Auto-riparazione: se una colonna calcolata (es. D5) aveva testo hardcoded, ripristina la formula così si svuota
+  ensureSalesRowFormulas_(ss, sheet, rowNum);
 
   if (txId) {
     const processedSet = loadProcessedTxIds_();
@@ -789,4 +793,60 @@ function testLetturaCatalogo() {
   Logger.log('Mercatini trovati: ' + JSON.stringify(markets));
   Logger.log('Metodi pagamento: ' + JSON.stringify(payments));
   Logger.log('Ultime vendite: ' + JSON.stringify(recent));
+}
+
+function getCatalogEndRow_(ss) {
+  const catSheet = ss.getSheetByName(CONFIG.SHEET_CATALOGO);
+  if (!catSheet) return 125;
+  const totalRow = findTotalRow_(catSheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
+  return totalRow > CONFIG.CATALOGO_START_ROW ? totalRow - 1 : 125;
+}
+
+/**
+ * Verifica che le 6 colonne calcolate (D, E, G, I, J, K) della riga `rowNum`
+ * contengano realmente una formula (e non testo fisso inserito a mano, come era successo in D5).
+ * Ripristina solo le celle prive di formula senza toccare quelle già integre.
+ */
+function ensureSalesRowFormulas_(ss, sheet, rowNum) {
+  const catEnd = getCatalogEndRow_(ss);
+  const r = rowNum;
+  const canonical = {
+    4: '=IF(C' + r + '="","",IFERROR(INDEX(\'Catalogo & Magazzino\'!$B$6:$B$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0)),"Codice non trovato"))',
+    5: '=IF(C' + r + '="","",IFERROR(INDEX(\'Catalogo & Magazzino\'!$C$6:$C$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0)),""))',
+    7: '=IF(C' + r + '="","",IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$J$6:$J$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0))),0))',
+    9: '=IF(C' + r + '="","",N(F' + r + ')*N(G' + r + ')-N(H' + r + '))',
+    10: '=IF(C' + r + '="","",N(F' + r + ')*IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$I$6:$I$' + catEnd + ',MATCH(C' + r + ',\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + ',0))),0))',
+    11: '=IF(C' + r + '="","",I' + r + '-J' + r + ')'
+  };
+
+  const currentFormulas = sheet.getRange(r, 1, 1, 11).getFormulas()[0];
+  let repaired = 0;
+  const cols = [4, 5, 7, 9, 10, 11];
+  for (let i = 0; i < cols.length; i++) {
+    const col = cols[i];
+    if (!currentFormulas[col - 1]) {
+      sheet.getRange(r, col).setFormula(canonical[col]);
+      repaired++;
+    }
+  }
+  return repaired;
+}
+
+/**
+ * Funzione eseguibile dall'editor Apps Script per controllare e riparare in un colpo solo
+ * tutte le formule mancanti in "Registro Vendite" (es. cella D5 con testo fisso).
+ */
+function riparaFormuleRegistroVendite() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
+  const totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
+  const endRow = totalRow > CONFIG.VENDITE_START_ROW ? totalRow - 1 : sheet.getLastRow();
+
+  let totalRepaired = 0;
+  for (let r = CONFIG.VENDITE_START_ROW; r <= endRow; r++) {
+    totalRepaired += ensureSalesRowFormulas_(ss, sheet, r);
+  }
+  SpreadsheetApp.flush();
+  Logger.log('Controllo completato (righe ' + CONFIG.VENDITE_START_ROW + '..' + endRow + '). Formule ripristinate: ' + totalRepaired);
+  return totalRepaired;
 }
