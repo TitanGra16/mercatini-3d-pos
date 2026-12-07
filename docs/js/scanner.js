@@ -35,6 +35,7 @@ export async function mountScanner() {
   const { registerScannerController, onQrCodeDetected } = await import('./app.js');
 
   const btnToggle = document.getElementById('btn-toggle-scanner');
+  const btnLabel = document.getElementById('scanner-btn-label') || btnToggle;
   const btnTorch = document.getElementById('btn-torch');
   const scannerBox = document.getElementById('scanner-box');
   const scannerPlaceholder = document.getElementById('scanner-placeholder');
@@ -51,7 +52,7 @@ export async function mountScanner() {
     scannerBox.classList.toggle('is-collapsed', !running);
     scannerPlaceholder.classList.toggle('hidden', running);
     scannerControls.classList.toggle('hidden', !running);
-    btnToggle.textContent = running ? 'Stop camera' : 'Avvia camera';
+    btnLabel.textContent = running ? 'Ferma scansione QR' : 'Scansiona Codice QR';
     if (message) statusText.textContent = message;
     if (!running) {
       torchOn = false;

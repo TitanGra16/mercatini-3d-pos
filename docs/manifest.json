@@ -1,13 +1,13 @@
 {
-  "name": "Mercatini 3D — Cassa QR",
-  "short_name": "Mercatini 3D",
-  "description": "Cassa rapida e scanner QR offline-first per i mercatini di stampe 3D collegata a Google Sheets.",
+  "name": "Inventía — Cassa Mercatini",
+  "short_name": "Inventía POS",
+  "description": "Cassa rapida e scanner QR offline-first per i mercatini Inventía collegata a Google Sheets.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f5f2ec",
-  "theme_color": "#c44d23",
+  "background_color": "#F8F5EF",
+  "theme_color": "#2F767C",
   "lang": "it",
   "icons": [
     {

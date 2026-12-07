@@ -1,41 +1,91 @@
-/* Stili dedicati alla pagina di stampa etichette QR (schermo + stampa A4) */
+/* ==========================================================================
+   Inventía — Pagina Stampa Etichette QR (Schermo + A4)
+   ========================================================================== */
 
 .labels-shell {
-  max-width: 960px;
+  max-width: 980px;
   margin: 0 auto;
-  padding: 16px 14px 48px;
+  padding: 18px 16px 52px;
 }
 
 .labels-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-end;
 }
 
 .labels-toolbar .field-label {
-  flex: 1 1 160px;
+  flex: 1 1 180px;
+}
+
+.labels-toolbar .field-compact {
+  flex: 0 1 130px;
+}
+
+.labels-toolbar .field-medium {
+  flex: 0 1 175px;
+}
+
+.labels-options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.checkbox-inline input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--brand);
 }
 
 .labels-grid {
-  margin-top: 16px;
+  margin-top: 18px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.labels-empty {
+  grid-column: 1 / -1;
 }
 
 .qr-label-card {
-  background: #ffffff;
-  border: 1px dashed #b9b0a3;
-  border-radius: 8px;
-  padding: 10px 8px;
+  background: #FFFFFF;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  padding: 12px 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 6px;
+  gap: 5px;
   break-inside: avoid;
   page-break-inside: avoid;
+}
+
+.qr-label-brand {
+  font-family: var(--font-serif);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--brand);
 }
 
 .qr-svg-wrap {
@@ -53,30 +103,30 @@
 
 .qr-label-code {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: #111111;
+  color: #162223;
 }
 
 .qr-label-name {
   font-size: 0.78rem;
   font-weight: 650;
-  line-height: 1.2;
-  color: #222222;
-  max-height: 2.4em;
+  line-height: 1.22;
+  color: #283637;
+  max-height: 2.45em;
   overflow: hidden;
 }
 
 .qr-label-price {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 800;
-  color: #111111;
+  color: var(--brand-deep);
 }
 
 .labels-grid.size-compact {
-  grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
 }
 
 .labels-grid.size-compact .qr-svg-wrap {
@@ -91,7 +141,8 @@
   }
 
   body {
-    background: #ffffff;
+    background: #FFFFFF;
+    background-image: none;
     padding: 0;
   }
 
@@ -107,7 +158,7 @@
   .labels-grid {
     margin-top: 0;
     grid-template-columns: repeat(4, 1fr);
-    gap: 5mm;
+    gap: 4.5mm;
   }
 
   .labels-grid.size-compact {
@@ -116,8 +167,8 @@
   }
 
   .qr-label-card {
-    border: 0.3mm dashed #999999;
-    border-radius: 0;
+    border: 0.3mm dashed #A39B8E;
+    border-radius: 2mm;
     padding: 3mm 2mm;
     box-shadow: none;
   }

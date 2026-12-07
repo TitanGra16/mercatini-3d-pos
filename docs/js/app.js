@@ -171,7 +171,7 @@ function renderHeaderAndMarkets() {
   const select = $('market-select');
 
   clearNode(select);
-  select.appendChild(el('option', { value: '', text: '— Nessun mercatino —' }));
+  select.appendChild(el('option', { value: '', text: 'Seleziona mercatino del giorno...' }));
 
   const names = new Set();
   for (const m of markets) {
@@ -184,7 +184,9 @@ function renderHeaderAndMarkets() {
   }
 
   select.value = settings.activeMarket || '';
-  $('header-market').textContent = settings.activeMarket || 'Nessun mercatino selezionato';
+  $('header-market').textContent = settings.activeMarket
+    ? `Mercatino: ${settings.activeMarket}`
+    : "L'arte di creare emozioni";
 
   const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   $('demo-banner').classList.toggle('hidden', !uiState.demoMode);
@@ -193,7 +195,9 @@ function renderHeaderAndMarkets() {
 
 function renderCatalog() {
   const products = store.getProductsWithOptimisticStock();
-  $('catalog-count').textContent = `${products.length} articoli in cache`;
+  $('catalog-count').textContent = products.length === 1
+    ? '1 articolo'
+    : `${products.length} articoli`;
 
   // Categorie
   const categories = ['Tutti', ...new Set(products.map((p) => p.category).filter(Boolean))];
@@ -234,16 +238,15 @@ function renderCatalog() {
       el('div', {
         className: 'empty-state',
         text: products.length === 0
-          ? 'Nessun articolo in cache. Configura la connessione e premi "Aggiorna".'
-          : 'Nessun articolo corrisponde alla ricerca.'
+          ? 'Nessun articolo in cache. Configura la connessione o avvia la Demo.'
+          : 'Nessun articolo corrisponde ai filtri selezionati.'
       })
     );
     return;
   }
 
   for (const product of filtered) {
-    const subParts = [product.code];
-    if (product.variant) subParts.push(product.variant);
+    const subParts = [product.category, product.variant].filter(Boolean);
 
     const itemBtn = el(
       'button',
@@ -255,8 +258,13 @@ function renderCatalog() {
       el(
         'div',
         { className: 'catalog-item-main' },
-        el('div', { className: 'catalog-item-title', text: product.name || product.code }),
-        el('div', { className: 'catalog-item-sub', text: subParts.join(' · ') })
+        el(
+          'div',
+          { className: 'catalog-item-top' },
+          el('span', { className: 'catalog-item-code', text: product.code }),
+          el('span', { className: 'catalog-item-title', text: product.name || product.code })
+        ),
+        el('div', { className: 'catalog-item-sub', text: subParts.join(' · ') || 'Articolo catalogo' })
       ),
       el(
         'div',
@@ -311,6 +319,60 @@ function paymentButtonClass(label) {
   return 'pay-other';
 }
 
+function buildPaymentIconSvg(label) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const lower = String(label || '').toLowerCase();
+  if (lower.includes('contant')) {
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '2');
+    rect.setAttribute('y', '6');
+    rect.setAttribute('width', '20');
+    rect.setAttribute('height', '12');
+    rect.setAttribute('rx', '2');
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '2.5');
+    svg.appendChild(rect);
+    svg.appendChild(circle);
+  } else if (lower.includes('pos') || lower.includes('carta')) {
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '2');
+    rect.setAttribute('y', '5');
+    rect.setAttribute('width', '20');
+    rect.setAttribute('height', '14');
+    rect.setAttribute('rx', '2');
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', '2');
+    line.setAttribute('y1', '10');
+    line.setAttribute('x2', '22');
+    line.setAttribute('y2', '10');
+    svg.appendChild(rect);
+    svg.appendChild(line);
+  } else {
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '6');
+    rect.setAttribute('y', '2');
+    rect.setAttribute('width', '12');
+    rect.setAttribute('height', '20');
+    rect.setAttribute('rx', '2.5');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'm9.5 12 1.8 1.8 3.4-3.6');
+    svg.appendChild(rect);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
 function renderActiveSaleCard() {
   const card = $('active-sale-card');
   if (!uiState.selectedCode) {
@@ -332,6 +394,7 @@ function renderActiveSaleCard() {
   $('sale-code').textContent = product.code;
   $('sale-name').textContent = product.name;
   $('sale-meta').textContent = [
+    product.category,
     product.variant,
     product.price !== null ? `Listino ${formatEur(product.price)}` : 'Prezzo non impostato sul foglio'
   ].filter(Boolean).join(' · ');
@@ -361,13 +424,17 @@ function renderActiveSaleCard() {
 
   for (const method of primaryMethods) {
     primaryWrap.appendChild(
-      el('button', {
-        type: 'button',
-        className: `pay-btn ${paymentButtonClass(method)}`,
-        disabled: uiState.isRecording,
-        text: method,
-        onClick: () => handleRecordSale(method)
-      })
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `pay-btn ${paymentButtonClass(method)}`,
+          disabled: uiState.isRecording,
+          onClick: () => handleRecordSale(method)
+        },
+        buildPaymentIconSvg(method),
+        el('span', { text: method })
+      )
     );
   }
 

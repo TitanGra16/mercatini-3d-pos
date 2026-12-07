@@ -102,10 +102,9 @@ function initLabelsPage() {
 
     if (filtered.length === 0) {
       const empty = document.createElement('div');
-      empty.className = 'empty-state card';
-      empty.style.gridColumn = '1 / -1';
+      empty.className = 'empty-state labels-empty';
       empty.textContent = products.length === 0
-        ? 'Catalogo vuoto in cache: torna alla Cassa, configura la connessione e premi "Aggiorna".'
+        ? 'Catalogo vuoto in cache: torna alla Cassa, configura la connessione o avvia la Demo.'
         : 'Nessun articolo corrisponde ai filtri.';
       gridEl.appendChild(empty);
       summaryEl.textContent = '0 etichette pronte';
@@ -119,6 +118,11 @@ function initLabelsPage() {
       for (let i = 0; i < copies; i++) {
         const card = document.createElement('article');
         card.className = 'qr-label-card';
+
+        const brandEl = document.createElement('div');
+        brandEl.className = 'qr-label-brand';
+        brandEl.textContent = 'Inventía';
+        card.appendChild(brandEl);
 
         const svgWrap = document.createElement('div');
         svgWrap.className = 'qr-svg-wrap';

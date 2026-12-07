@@ -220,7 +220,7 @@ describe('DevSecOps SAST — Analisi statica, secret scanning e integrità suppl
     }
   });
 
-  it('Verifica Content-Security-Policy sulle pagine HTML della PWA (se presenti)', () => {
+  it('Verifica Content-Security-Policy e assenza di style inline bloccati da style-src self', () => {
     const htmlFiles = sourceFiles.filter((f) => f.endsWith('.html'));
     for (const file of htmlFiles) {
       const content = fs.readFileSync(file, 'utf8');
@@ -233,6 +233,11 @@ describe('DevSecOps SAST — Analisi statica, secret scanning e integrità suppl
         content,
         /unsafe-eval/i,
         `unsafe-eval vietato in CSP (${path.relative(REPO_ROOT, file)})`
+      );
+      assert.doesNotMatch(
+        content,
+        /\sstyle\s*=\s*["']/i,
+        `Attributo style="..." inline bloccato da CSP trovato in ${path.relative(REPO_ROOT, file)}`
       );
     }
   });

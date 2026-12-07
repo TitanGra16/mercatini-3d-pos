@@ -1,10 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="108" fill="#c44d23"/>
-  <rect x="64" y="64" width="116" height="116" rx="22" fill="none" stroke="#ffffff" stroke-width="26"/>
-  <rect x="100" y="100" width="44" height="44" rx="8" fill="#ffffff"/>
-  <rect x="332" y="64" width="116" height="116" rx="22" fill="none" stroke="#ffffff" stroke-width="26"/>
-  <rect x="368" y="100" width="44" height="44" rx="8" fill="#ffffff"/>
-  <rect x="64" y="332" width="116" height="116" rx="22" fill="none" stroke="#ffffff" stroke-width="26"/>
-  <rect x="100" y="368" width="44" height="44" rx="8" fill="#ffffff"/>
-  <text x="348" y="422" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="136" font-weight="800" fill="#ffffff">3D</text>
+  <rect width="512" height="512" rx="112" fill="#2F767C"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#F8F5EF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Elegant Serif I with open bottom calligraphic swash inspired by Inventía logo -->
+  <path d="M210 132 H302 V150 H270 V332 H302 V350 H210 V332 H242 V150 H210 Z" fill="#FFFFFF"/>
+  <path d="M262 248 C196 226 136 270 150 328 C164 382 246 392 344 366" fill="none" stroke="#E7F3F4" stroke-width="14" stroke-linecap="round"/>
+  <!-- Signature 4-pointed star sparkle -->
+  <path d="M358 88 C361 118 368 125 398 128 C368 131 361 138 358 168 C355 138 348 131 318 128 C348 125 355 118 358 88 Z" fill="#E8C27A"/>
 </svg>
