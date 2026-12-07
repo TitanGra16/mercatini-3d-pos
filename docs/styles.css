@@ -766,12 +766,19 @@ a:focus-visible {
   transition: background 0.12s ease, transform 0.08s ease;
 }
 
-.stepper-btn:hover {
+.stepper-btn:hover:not(:disabled) {
   background: var(--brand-aqua);
 }
 
-.stepper-btn:active {
+.stepper-btn:active:not(:disabled) {
   transform: scale(0.94);
+}
+
+.stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  background: var(--surface-subtle);
+  box-shadow: none;
 }
 
 .stepper-val {
@@ -854,6 +861,21 @@ a:focus-visible {
   color: var(--ink-muted);
   margin-bottom: 8px;
   text-align: center;
+}
+
+.pay-section-label.is-exhausted {
+  color: var(--danger-ink);
+  font-weight: 750;
+}
+
+.pay-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.catalog-item.is-exhausted {
+  opacity: 0.72;
 }
 
 .payment-grid {

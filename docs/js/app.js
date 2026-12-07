@@ -6,6 +6,7 @@ import {
   createStore,
   extractProductCode,
   computeSaleTotal,
+  getMaxPurchasableQty,
   todayIsoLocal
 } from './store.js';
 import { createApiClient, isValidAppsScriptUrl } from './api.js';
@@ -248,11 +249,16 @@ function renderCatalog() {
   for (const product of filtered) {
     const subParts = [product.category, product.variant].filter(Boolean);
 
+    const isExhausted = getMaxPurchasableQty(product) === 0;
+
     const itemBtn = el(
       'button',
       {
         type: 'button',
-        className: 'catalog-item' + (uiState.selectedCode === product.code ? ' is-selected' : ''),
+        className:
+          'catalog-item' +
+          (uiState.selectedCode === product.code ? ' is-selected' : '') +
+          (isExhausted ? ' is-exhausted' : ''),
         onClick: () => selectProduct(product.code)
       },
       el(
@@ -289,14 +295,19 @@ function selectProduct(rawCode) {
   }
 
   const product = store.findProductByCode(code);
+  const maxQty = getMaxPurchasableQty(product);
+
   uiState.selectedCode = code;
-  uiState.qty = 1;
+  uiState.qty = maxQty === 0 ? 0 : 1;
   uiState.discount = 0;
   $('sale-discount').value = '0';
   $('sale-note').value = '';
 
   if (!product) {
     showToast(`Codice ${code} non trovato nel catalogo in cache.`, 'error');
+    triggerFeedback('error');
+  } else if (maxQty === 0) {
+    showToast(`Articolo ${code} esaurito (0 pezzi disponibili).`, 'error');
     triggerFeedback('error');
   } else {
     triggerFeedback('ok');
@@ -390,6 +401,11 @@ function renderActiveSaleCard() {
     stockStatus: 'Sconosciuto'
   };
 
+  const maxQty = getMaxPurchasableQty(product);
+  const hasStockCap = product.remaining !== null && product.remaining !== undefined;
+  const isExhausted = maxQty === 0;
+  uiState.qty = isExhausted ? 0 : Math.max(1, Math.min(uiState.qty, maxQty));
+
   card.classList.remove('hidden');
   $('sale-code').textContent = product.code;
   $('sale-name').textContent = product.name;
@@ -403,7 +419,13 @@ function renderActiveSaleCard() {
   pill.className = `stock-pill ${stockPillClass(product.stockStatus)}`;
   pill.textContent = stockPillLabel(product);
 
+  const qtyLabel = $('qty-control-label');
+  if (qtyLabel) {
+    qtyLabel.textContent = hasStockCap ? `Quantità (max ${maxQty})` : 'Quantità';
+  }
   $('sale-qty').textContent = String(uiState.qty);
+  $('btn-qty-minus').disabled = isExhausted || uiState.qty <= 1;
+  $('btn-qty-plus').disabled = isExhausted || uiState.qty >= maxQty;
 
   document.querySelectorAll('#discount-chips .chip').forEach((chip) => {
     chip.classList.toggle('is-active', Number(chip.getAttribute('data-discount')) === uiState.discount);
@@ -411,6 +433,14 @@ function renderActiveSaleCard() {
 
   const total = computeSaleTotal(product.price, uiState.qty, uiState.discount);
   $('sale-total').textContent = total !== null ? formatEur(total) : 'Calcolato sul foglio';
+
+  const payLabel = $('pay-section-label');
+  if (payLabel) {
+    payLabel.textContent = isExhausted
+      ? 'Articolo esaurito — 0 pezzi disponibili'
+      : 'Tocca il metodo di pagamento per registrare';
+    payLabel.className = isExhausted ? 'pay-section-label is-exhausted' : 'pay-section-label';
+  }
 
   // Pulsanti di pagamento dinamici da Costi & Parametri!F6:F10
   const { paymentMethods } = store.getCatalogState();
@@ -429,7 +459,7 @@ function renderActiveSaleCard() {
         {
           type: 'button',
           className: `pay-btn ${paymentButtonClass(method)}`,
-          disabled: uiState.isRecording,
+          disabled: uiState.isRecording || isExhausted,
           onClick: () => handleRecordSale(method)
         },
         buildPaymentIconSvg(method),
@@ -444,7 +474,7 @@ function renderActiveSaleCard() {
       el('button', {
         type: 'button',
         className: 'pay-btn pay-other',
-        disabled: uiState.isRecording,
+        disabled: uiState.isRecording || isExhausted,
         text: method,
         onClick: () => handleRecordSale(method)
       })
@@ -508,15 +538,19 @@ function applyDemoSales(salesEntries) {
 
   for (const entry of salesEntries) {
     const prod = products.find((p) => p.code === entry.code);
-    if (prod) {
-      prod.sold = (Number(prod.sold) || 0) + entry.qty;
-      if (prod.remaining !== null && prod.remaining !== undefined) {
-        prod.remaining = prod.remaining - entry.qty;
-        if (prod.remaining <= 0) prod.stockStatus = 'Esaurito';
-        else if (prod.minStock !== null && prod.remaining <= prod.minStock) prod.stockStatus = 'Ristampare';
-        else prod.stockStatus = 'Disponibile';
+    if (prod && prod.remaining !== null && prod.remaining !== undefined) {
+      if (entry.qty > Math.max(0, prod.remaining)) {
+        continue;
       }
+      prod.sold = (Number(prod.sold) || 0) + entry.qty;
+      prod.remaining = Math.max(0, prod.remaining - entry.qty);
+      if (prod.remaining <= 0) prod.stockStatus = 'Esaurito';
+      else if (prod.minStock !== null && prod.remaining <= prod.minStock) prod.stockStatus = 'Ristampare';
+      else prod.stockStatus = 'Disponibile';
+    } else if (prod) {
+      prod.sold = (Number(prod.sold) || 0) + entry.qty;
     }
+
     const unitPrice = prod ? prod.price : entry.unitPrice;
     const total = computeSaleTotal(unitPrice, entry.qty, entry.discount) || 0;
     recentSales.unshift({
@@ -546,17 +580,25 @@ async function handleRecordSale(paymentMethod) {
 
   const settings = store.getSettings();
   const product = store.findProductByCode(uiState.selectedCode);
-  const entry = store.enqueueSale({
-    date: todayIsoLocal(),
-    market: settings.activeMarket,
-    code: uiState.selectedCode,
-    productName: product ? product.name : uiState.selectedCode,
-    unitPrice: product ? product.price : null,
-    qty: uiState.qty,
-    discount: uiState.discount,
-    payment: paymentMethod,
-    note: $('sale-note').value
-  });
+  let entry;
+  try {
+    entry = store.enqueueSale({
+      date: todayIsoLocal(),
+      market: settings.activeMarket,
+      code: uiState.selectedCode,
+      productName: product ? product.name : uiState.selectedCode,
+      unitPrice: product ? product.price : null,
+      qty: uiState.qty,
+      discount: uiState.discount,
+      payment: paymentMethod,
+      note: $('sale-note').value
+    });
+  } catch (err) {
+    showToast(err.message || 'Quantità non disponibile.', 'error');
+    triggerFeedback('error');
+    renderActiveSaleCard();
+    return;
+  }
 
   // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
   uiState.selectedCode = null;
@@ -617,9 +659,11 @@ async function syncPendingSales({ silentSuccessLabel } = {}) {
   renderPendingBadges();
   try {
     const res = await api.recordSales(settings.apiUrl, settings.pin, queue);
+    const rejectedErrors = Array.isArray(res.errors) ? res.errors : [];
     const doneIds = [
       ...(res.inserted || []).map((x) => x.txId),
-      ...(res.skippedDuplicates || []).map((x) => x.txId)
+      ...(res.skippedDuplicates || []).map((x) => x.txId),
+      ...rejectedErrors.map((x) => x.txId)
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
@@ -628,16 +672,22 @@ async function syncPendingSales({ silentSuccessLabel } = {}) {
       recentSales: res.recentSales
     });
 
-    const msg = silentSuccessLabel && queue.length === 1
-      ? silentSuccessLabel
-      : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
-    showToast(msg, 'success');
+    if (rejectedErrors.length > 0) {
+      triggerFeedback('error');
+      showToast(`Non registrato: ${rejectedErrors[0].error}`, 'error');
+    } else {
+      const msg = silentSuccessLabel && queue.length === 1
+        ? silentSuccessLabel
+        : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
+      showToast(msg, 'success');
+    }
   } catch (err) {
     showToast(`Offline / errore invio: vendite salvate in coda locale. (${err.message})`, 'error');
   } finally {
     uiState.isSyncing = false;
     renderPendingBadges();
     renderCatalog();
+    renderActiveSaleCard();
     if (uiState.activeView === 'history') renderHistory();
   }
 }
@@ -914,13 +964,30 @@ function bindEvents() {
     }
   });
 
+  function currentMaxQty() {
+    if (!uiState.selectedCode) return 0;
+    return getMaxPurchasableQty(store.findProductByCode(uiState.selectedCode));
+  }
+
   $('btn-qty-minus').addEventListener('click', () => {
-    uiState.qty = Math.max(1, uiState.qty - 1);
+    if (currentMaxQty() === 0) {
+      uiState.qty = 0;
+    } else {
+      uiState.qty = Math.max(1, uiState.qty - 1);
+    }
     renderActiveSaleCard();
   });
 
   $('btn-qty-plus').addEventListener('click', () => {
-    uiState.qty = Math.min(999, uiState.qty + 1);
+    const maxQty = currentMaxQty();
+    if (maxQty === 0) {
+      uiState.qty = 0;
+    } else if (uiState.qty >= maxQty) {
+      uiState.qty = maxQty;
+      showToast(`Massimo disponibile: ${maxQty} pezzi.`, 'error');
+    } else {
+      uiState.qty = uiState.qty + 1;
+    }
     renderActiveSaleCard();
   });
 

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   createStore,
   extractProductCode,
-  computeSaleTotal
+  computeSaleTotal,
+  getMaxPurchasableQty
 } from '../docs/js/store.js';
 import { createApiClient, isValidAppsScriptUrl } from '../docs/js/api.js';
 
@@ -67,6 +68,37 @@ describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ott
     store.enqueueSale({ txId: 'tx_dup_1', code: '3D-001', qty: 1, payment: 'Contanti' });
     store.enqueueSale({ txId: 'tx_dup_1', code: '3D-001', qty: 1, payment: 'Contanti' });
     assert.equal(store.getPendingQueue().length, 1);
+  });
+
+  it('getMaxPurchasableQty: mai negativa, 999 se la giacenza non è impostata', () => {
+    assert.equal(getMaxPurchasableQty({ remaining: 9 }), 9);
+    assert.equal(getMaxPurchasableQty({ remaining: 0 }), 0);
+    assert.equal(getMaxPurchasableQty({ remaining: -3 }), 0);
+    assert.equal(getMaxPurchasableQty({ remaining: null }), 999);
+    assert.equal(getMaxPurchasableQty(null), 999);
+  });
+
+  it('enqueueSale NON permette di superare la giacenza (11 bradipi con 9 disponibili) né sommando vendite in coda', () => {
+    const store = createStore(createMemoryStorage());
+    store.saveCatalogState({
+      products: [
+        { code: '3D-001', name: 'Bradipo', price: 3, produced: 9, sold: 0, remaining: 9, minStock: 4, stockStatus: 'Disponibile' },
+        { code: '3D-009', name: 'Senza stock', price: 3, produced: null, sold: 0, remaining: null, minStock: 4, stockStatus: 'Da inserire' }
+      ]
+    });
+
+    assert.throws(() => store.enqueueSale({ code: '3D-001', qty: 11, payment: 'Contanti' }), /massimo 9/i);
+    assert.equal(store.getPendingQueue().length, 0);
+
+    store.enqueueSale({ code: '3D-001', qty: 6, payment: 'Contanti' });
+    assert.throws(() => store.enqueueSale({ code: '3D-001', qty: 4, payment: 'Contanti' }), /massimo 3/i);
+    store.enqueueSale({ code: '3D-001', qty: 3, payment: 'Contanti' });
+    assert.equal(store.findProductByCode('3D-001').remaining, 0);
+    assert.throws(() => store.enqueueSale({ code: '3D-001', qty: 1, payment: 'Contanti' }), /esaurito/i);
+
+    // Articolo senza giacenza impostata: resta vendibile
+    store.enqueueSale({ code: '3D-009', qty: 50, payment: 'Contanti' });
+    assert.equal(store.getPendingQueue().length, 3);
   });
 });
 

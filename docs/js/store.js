@@ -83,11 +83,27 @@ export function todayIsoLocal(now = new Date()) {
 export function computeSaleTotal(unitPrice, qty, discount) {
   if (unitPrice === null || unitPrice === undefined || unitPrice === '') return null;
   const p = Number(unitPrice);
-  const q = Math.max(1, Math.round(Number(qty) || 1));
+  const rawQty = Number(qty);
+  if (rawQty === 0) return 0;
+  const q = Math.max(1, Math.round(rawQty || 1));
   const d = Math.max(0, Number(discount) || 0);
   if (!isFinite(p) || p < 0) return null;
   const raw = p * q - d;
   return Math.max(0, Math.round(raw * 100) / 100);
+}
+
+/**
+ * Restituisce la quantità massima acquistabile per un articolo:
+ * - se `remaining` è null/undefined ("Da inserire"), restituisce 999;
+ * - altrimenti restituisce `Math.max(0, Math.floor(remaining))` (mai negativa).
+ */
+export function getMaxPurchasableQty(product) {
+  if (!product || product.remaining === null || product.remaining === undefined) {
+    return 999;
+  }
+  const r = Number(product.remaining);
+  if (!isFinite(r)) return 999;
+  return Math.max(0, Math.floor(r));
 }
 
 export function createStore(storageBackend) {
@@ -164,7 +180,24 @@ export function createStore(storageBackend) {
     if (!code) {
       throw new Error('Codice articolo non valido.');
     }
+
+    const queue = getPendingQueue();
+    if (saleInput.txId && queue.some((item) => item.txId === saleInput.txId)) {
+      return queue.find((item) => item.txId === saleInput.txId);
+    }
+
     const qty = Math.max(1, Math.min(999, Math.round(Number(saleInput.qty) || 1)));
+    const existing = findProductByCode(code);
+    if (existing && existing.remaining !== null && existing.remaining !== undefined) {
+      const avail = getMaxPurchasableQty(existing);
+      if (avail <= 0) {
+        throw new Error(`Articolo ${code} esaurito (0 disponibili).`);
+      }
+      if (qty > avail) {
+        throw new Error(`Disponibilità insufficiente per ${code}: massimo ${avail} pezzi.`);
+      }
+    }
+
     const discount = Math.max(0, Math.min(10000, Math.round((Number(saleInput.discount) || 0) * 100) / 100));
 
     const entry = {
@@ -181,11 +214,8 @@ export function createStore(storageBackend) {
       createdAt: new Date().toISOString()
     };
 
-    const queue = getPendingQueue();
-    if (!queue.some((item) => item.txId === entry.txId)) {
-      queue.push(entry);
-      savePendingQueue(queue);
-    }
+    queue.push(entry);
+    savePendingQueue(queue);
     return entry;
   }
 

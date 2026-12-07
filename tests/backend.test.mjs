@@ -330,4 +330,80 @@ describe('Backend Google Apps Script — Test funzionali e integrità foglio', (
     env.context.riparaFormuleRegistroVendite();
     assert.equal(env.callGet({ pin: VALID_PIN }).recentSales.find((s) => s.row === 5).date, '2026-12-07');
   });
+  it('Limite giacenza: vendere più pezzi di quelli disponibili viene rifiutato (INSUFFICIENT_STOCK), nessuna riga scritta, rimanenza mai negativa', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const vendite = env.sheets.get('Registro Vendite');
+
+    // 3D-001 ha 3 rimanenti: chiedere 11 deve fallire
+    const res = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'stock-1', code: '3D-001', qty: 11, payment: 'Contanti' }]
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.inserted.length, 0);
+    assert.equal(res.errors.length, 1);
+    assert.equal(res.errors[0].codeError, 'INSUFFICIENT_STOCK');
+    assert.equal(res.errors[0].available, 3);
+    assert.equal(vendite.getCellValue(6, 3), '', 'Nessuna riga deve essere scritta');
+    assert.equal(res.products.find((p) => p.code === '3D-001').remaining, 3);
+
+    // Nessun prodotto può avere rimanenza negativa
+    for (const p of res.products) {
+      if (p.remaining !== null) assert.ok(p.remaining >= 0, `Rimanenza negativa per ${p.code}`);
+    }
+  });
+
+  it('Limite giacenza: vendere esattamente il disponibile funziona, la vendita successiva è OUT_OF_STOCK e il retry idempotente resta duplicato', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+
+    const first = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'ex-1', code: '3D-001', qty: 3, payment: 'Contanti' }]
+    });
+    assert.equal(first.inserted.length, 1);
+    assert.equal(first.products.find((p) => p.code === '3D-001').remaining, 0);
+
+    const second = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'ex-2', code: '3D-001', qty: 1, payment: 'Contanti' }]
+    });
+    assert.equal(second.inserted.length, 0);
+    assert.equal(second.errors[0].codeError, 'OUT_OF_STOCK');
+    assert.equal(second.products.find((p) => p.code === '3D-001').remaining, 0);
+
+    // Il retry della prima vendita (stesso txId) NON deve diventare un errore
+    const retry = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'ex-1', code: '3D-001', qty: 3, payment: 'Contanti' }]
+    });
+    assert.equal(retry.skippedDuplicates.length, 1);
+    assert.equal(retry.errors.length, 0);
+  });
+
+  it('Limite giacenza nello stesso batch: due vendite che insieme superano il disponibile -> la seconda viene rifiutata', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const res = env.callPost({
+      pin: VALID_PIN,
+      sales: [
+        { txId: 'b-1', code: '3D-001', qty: 2, payment: 'Contanti' },
+        { txId: 'b-2', code: '3D-001', qty: 2, payment: 'Contanti' }
+      ]
+    });
+    assert.equal(res.inserted.length, 1);
+    assert.equal(res.errors.length, 1);
+    assert.equal(res.errors[0].codeError, 'INSUFFICIENT_STOCK');
+    assert.equal(res.errors[0].available, 1);
+    assert.equal(res.products.find((p) => p.code === '3D-001').remaining, 1);
+  });
+
+  it('Articoli senza Qtà Prodotta ("Da inserire") restano vendibili senza limite', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN });
+    const res = env.callPost({
+      pin: VALID_PIN,
+      sales: [{ txId: 'free-1', code: '3D-003', qty: 20, payment: 'Contanti' }]
+    });
+    assert.equal(res.inserted.length, 1);
+    assert.equal(res.errors.length, 0);
+  });
 });
+

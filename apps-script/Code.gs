@@ -337,6 +337,16 @@ function recordSales_(ss, salesList) {
   const validPayments = readPaymentMethods_(ss);
   const processedSet = loadProcessedTxIds_();
 
+  const catalogItems = readCatalog_(ss);
+  const stockByCode = new Map();
+  for (let c = 0; c < catalogItems.length; c++) {
+    const p = catalogItems[c];
+    stockByCode.set(String(p.code || '').toUpperCase(), {
+      remaining: p.remaining,
+      name: p.name
+    });
+  }
+
   let totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
   if (totalRow < CONFIG.VENDITE_START_ROW) {
     throw new Error('Riga TOTALI non trovata nel foglio "' + CONFIG.SHEET_VENDITE + '".');
@@ -374,6 +384,36 @@ function recordSales_(ss, salesList) {
     if (txId && processedSet.has(txId)) {
       skippedDuplicates.push({ txId: txId, code: code });
       continue;
+    }
+
+    // Verifica giacenza disponibile (se Qtà Prodotta è compilata sul foglio -> remaining !== null)
+    const stockInfo = stockByCode.get(code);
+    if (stockInfo && stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
+      const avail = Math.max(0, Math.floor(Number(stockInfo.remaining)));
+      if (avail <= 0) {
+        errors.push({
+          index: i,
+          txId: txId,
+          code: code,
+          codeError: 'OUT_OF_STOCK',
+          available: 0,
+          error: 'Articolo ' + code + ' esaurito (0 disponibili).'
+        });
+        continue;
+      }
+      if (qty > avail) {
+        errors.push({
+          index: i,
+          txId: txId,
+          code: code,
+          codeError: 'INSUFFICIENT_STOCK',
+          available: avail,
+          error: 'Disponibilità insufficiente per ' + code + ': richiesti ' + qty + ', disponibili ' + avail + '.'
+        });
+        continue;
+      }
+      // Scala subito la disponibilità in memoria per eventuali altre vendite nello stesso batch
+      stockInfo.remaining = avail - qty;
     }
 
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
