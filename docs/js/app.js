@@ -793,8 +793,19 @@ export function onQrCodeDetected(rawText) {
   selectProduct(rawText);
 }
 
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+        // Service Worker non registrato (es. contesto non HTTPS locale)
+      });
+    });
+  }
+}
+
 function init() {
   bindEvents();
+  registerServiceWorker();
   renderNetworkStatus();
   renderPendingBadges();
   renderHeaderAndMarkets();

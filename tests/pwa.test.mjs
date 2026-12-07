@@ -139,3 +139,31 @@ describe('PWA Scanner — Debounce anti-letture multiple', () => {
     assert.equal(debouncer.accept('=EVIL()'), null); // codice malevolo rifiutato
   });
 });
+
+describe('PWA Offline — Coerenza Manifest e Service Worker', () => {
+  it('Tutte le icone dichiarate in docs/manifest.json esistono su disco', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const manifest = JSON.parse(fs.readFileSync(path.resolve('docs/manifest.json'), 'utf8'));
+    assert.ok(manifest.icons.length >= 2);
+    for (const icon of manifest.icons) {
+      const target = path.resolve('docs', icon.src);
+      assert.ok(fs.existsSync(target), `Icona manifest mancante: ${icon.src}`);
+    }
+  });
+
+  it('Tutti gli asset in PRECACHE_ASSETS di docs/sw.js esistono in docs/', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const swCode = fs.readFileSync(path.resolve('docs/sw.js'), 'utf8');
+    const match = swCode.match(/PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\]/);
+    assert.ok(match, 'PRECACHE_ASSETS non trovato in docs/sw.js');
+    const entries = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    assert.ok(entries.length >= 8);
+    for (const rel of entries) {
+      if (rel === './') continue;
+      const target = path.resolve('docs', rel);
+      assert.ok(fs.existsSync(target), `Asset SW precache mancante: ${rel}`);
+    }
+  });
+});
