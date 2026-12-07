@@ -405,5 +405,28 @@ describe('Backend Google Apps Script — Test funzionali e integrità foglio', (
     assert.equal(res.inserted.length, 1);
     assert.equal(res.errors.length, 0);
   });
+
+  it('Nuovo mercatino: la data scelta dall\'utente viene scritta sul foglio (anche futura/passata), non quella di oggi', () => {
+    const env = createGasTestEnv({ pin: VALID_PIN, locale: 'it_IT', spreadsheetTz: 'America/Los_Angeles', scriptTz: 'Europe/Rome' });
+    const created = env.callPost({
+      pin: VALID_PIN,
+      action: 'addMarket',
+      name: 'Stiffe',
+      date: '2027-03-21',
+      place: 'Stiffe (AQ)'
+    });
+    assert.equal(created.market.created, true);
+    assert.equal(created.market.date, '2027-03-21');
+    assert.equal(created.markets.find((m) => m.name === 'Stiffe').date, '2027-03-21');
+  });
+
+  it('PWA: il form "nuovo mercatino" ha un campo data obbligatorio e app.js usa la data scelta (non todayIsoLocal) per addMarket', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('docs/index.html', 'utf8');
+    assert.match(html, /<input id="new-market-date" type="date"[^>]*required/);
+    const js = fs.readFileSync('docs/js/app.js', 'utf8');
+    assert.match(js, /date: marketDate/);
+    assert.doesNotMatch(js, /api\.addMarket\([\s\S]{0,120}date: todayIsoLocal\(\)/);
+  });
 });
 

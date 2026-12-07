@@ -71,6 +71,11 @@ function formatEur(val) {
   return Number(val).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 }
 
+function formatDateIt(isoDate) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(isoDate || '');
+}
+
 let toastTimer = null;
 function showToast(message, type = 'default') {
   const node = $('toast');
@@ -177,7 +182,7 @@ function renderHeaderAndMarkets() {
   const names = new Set();
   for (const m of markets) {
     names.add(m.name);
-    const label = m.date ? `${m.name} (${m.date})` : m.name;
+    const label = m.date ? `${m.name} (${formatDateIt(m.date)})` : m.name;
     select.appendChild(el('option', { value: m.name, text: label }));
   }
   if (settings.activeMarket && !names.has(settings.activeMarket)) {
@@ -909,20 +914,30 @@ function bindEvents() {
   });
 
   $('btn-toggle-new-market').addEventListener('click', () => {
-    $('new-market-form').classList.toggle('hidden');
+    const form = $('new-market-form');
+    form.classList.toggle('hidden');
+    const dateInput = $('new-market-date');
+    if (!form.classList.contains('hidden') && !dateInput.value) {
+      dateInput.value = todayIsoLocal();
+    }
   });
 
   $('new-market-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('new-market-name').value.trim();
     const place = $('new-market-place').value.trim();
+    const marketDate = $('new-market-date').value;
     if (!name) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(marketDate)) {
+      showToast('Scegli la data del mercatino.', 'error');
+      return;
+    }
 
     const settings = store.getSettings();
     if (uiState.demoMode || !navigator.onLine || !isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) {
       if (uiState.demoMode) {
         const state = store.getCatalogState();
-        const markets = [...state.markets, { row: state.markets.length + 5, name, date: todayIsoLocal(), place }];
+        const markets = [...state.markets, { row: state.markets.length + 5, name, date: marketDate, place }];
         store.saveCatalogState({ markets });
       }
       store.saveSettings({ activeMarket: name });
@@ -936,7 +951,7 @@ function bindEvents() {
     try {
       const res = await api.addMarket(settings.apiUrl, settings.pin, {
         name,
-        date: todayIsoLocal(),
+        date: marketDate,
         place
       });
       store.saveCatalogState({ markets: res.markets });
@@ -944,7 +959,11 @@ function bindEvents() {
       $('new-market-form').reset();
       $('new-market-form').classList.add('hidden');
       renderHeaderAndMarkets();
-      showToast(`Mercatino "${res.market.name}" pronto sul foglio!`, 'success');
+      if (res.market.created === false) {
+        showToast(`Mercatino "${res.market.name}" esiste già (${res.market.date || 'senza data'}): selezionato.`);
+      } else {
+        showToast(`Mercatino "${res.market.name}" del ${res.market.date} pronto sul foglio!`, 'success');
+      }
     } catch (err) {
       showToast(`Errore creazione mercatino: ${err.message}`, 'error');
     }
