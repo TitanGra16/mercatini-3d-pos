@@ -1,0 +1,124 @@
+/* Stili dedicati alla pagina di stampa etichette QR (schermo + stampa A4) */
+
+.labels-shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 14px 48px;
+}
+
+.labels-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.labels-toolbar .field-label {
+  flex: 1 1 160px;
+}
+
+.labels-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.qr-label-card {
+  background: #ffffff;
+  border: 1px dashed #b9b0a3;
+  border-radius: 8px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.qr-svg-wrap {
+  width: 112px;
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+
+.qr-svg-wrap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-label-code {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #111111;
+}
+
+.qr-label-name {
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.2;
+  color: #222222;
+  max-height: 2.4em;
+  overflow: hidden;
+}
+
+.qr-label-price {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #111111;
+}
+
+.labels-grid.size-compact {
+  grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+  gap: 6px;
+}
+
+.labels-grid.size-compact .qr-svg-wrap {
+  width: 84px;
+  height: 84px;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body {
+    background: #ffffff;
+    padding: 0;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .labels-shell {
+    max-width: none;
+    padding: 0;
+  }
+
+  .labels-grid {
+    margin-top: 0;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5mm;
+  }
+
+  .labels-grid.size-compact {
+    grid-template-columns: repeat(5, 1fr);
+    gap: 3.5mm;
+  }
+
+  .qr-label-card {
+    border: 0.3mm dashed #999999;
+    border-radius: 0;
+    padding: 3mm 2mm;
+    box-shadow: none;
+  }
+}

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'"
+  >
+  <meta name="theme-color" content="#c44d23">
+  <title>Stampa Etichette QR — Mercatini 3D</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./labels.css">
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner" style="max-width: 960px;">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">QR</div>
+        <div class="brand-text">
+          <h1 class="brand-title">Stampa Etichette QR</h1>
+          <span class="brand-market">100% offline · codici brevi pronti al taglio</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a href="./index.html" class="btn btn-secondary">Torna alla cassa</a>
+        <button id="btn-print" type="button" class="btn btn-primary">Stampa / PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="labels-shell">
+    <section class="card no-print" aria-label="Filtri etichette">
+      <div class="labels-toolbar">
+        <label class="field-label">
+          Filtra per categoria
+          <select id="filter-category" class="select-field">
+            <option value="Tutti">Tutte le categorie</option>
+          </select>
+        </label>
+
+        <label class="field-label">
+          Cerca codice o nome
+          <input id="filter-search" type="search" class="text-field" placeholder="Es. 3D-001 o Bradipo">
+        </label>
+
+        <label class="field-label" style="flex: 0 1 115px;">
+          Copie per articolo
+          <input id="input-copies" type="number" class="text-field" min="1" max="20" value="1">
+        </label>
+
+        <label class="field-label" style="flex: 0 1 150px;">
+          Formato
+          <select id="select-size" class="select-field">
+            <option value="standard">Standard (4/riga)</option>
+            <option value="compact">Compatto (5/riga)</option>
+          </select>
+        </label>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+        <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; font-weight: 600;">
+          <input id="toggle-price" type="checkbox" checked>
+          Mostra prezzo sull'etichetta
+        </label>
+        <span id="labels-summary" class="card-subtitle">0 etichette pronte</span>
+      </div>
+    </section>
+
+    <section id="labels-grid" class="labels-grid" aria-label="Anteprima etichette QR"></section>
+  </main>
+
+  <script defer src="./vendor/qrcode.js"></script>
+  <script type="module" src="./js/labels.js"></script>
+</body>
+</html>

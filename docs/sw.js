@@ -4,18 +4,22 @@
  * - Le richieste verso Google Apps Script restano sempre Network-Only (mai in cache)
  */
 
-const CACHE_NAME = 'mercatini-3d-pos-v1';
+const CACHE_NAME = 'mercatini-3d-pos-v2';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
+  './labels.html',
   './styles.css',
+  './labels.css',
   './manifest.json',
   './js/app.js',
   './js/store.js',
   './js/api.js',
   './js/scanner.js',
+  './js/labels.js',
   './vendor/html5-qrcode.min.js',
+  './vendor/qrcode.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png'

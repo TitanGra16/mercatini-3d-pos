@@ -166,4 +166,20 @@ describe('PWA Offline — Coerenza Manifest e Service Worker', () => {
       assert.ok(fs.existsSync(target), `Asset SW precache mancante: ${rel}`);
     }
   });
+
+  it('La libreria vendorizzata qrcode.js genera matrici QR valide per i codici articolo (es. 3D-001)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const vm = await import('node:vm');
+    const src = fs.readFileSync(path.resolve('docs/vendor/qrcode.js'), 'utf8');
+    const sandbox = {};
+    vm.runInNewContext(src, sandbox);
+    assert.equal(typeof sandbox.qrcode, 'function');
+
+    const qr = sandbox.qrcode(0, 'M');
+    qr.addData('3D-001');
+    qr.make();
+    assert.ok(qr.getModuleCount() >= 21);
+    assert.equal(qr.isDark(0, 0), true); // angolo del finder pattern sempre scuro
+  });
 });

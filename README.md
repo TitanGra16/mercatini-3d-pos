@@ -1,20 +1,59 @@
 # Mercatini 3D — POS & Scanner QR (PWA + Google Apps Script)
 
-Mini Web App installabile su smartphone (**PWA**) collegata a **Google Sheets** tramite **Google Apps Script**, pensata per registrare rapidamente le vendite ai mercatini tramite scansione QR, anche in assenza di connessione.
+Mini Web App installabile su smartphone (**PWA**) collegata al tuo foglio **Google Sheets** (`Gestione Mercatini 3D`) tramite **Google Apps Script**, pensata per registrare vendite in 2 secondi tramite scansione QR — anche **100% offline**.
 
 ## Struttura del repository
 
 ```text
 .
-├── apps-script/        # Backend Google Apps Script (Code.gs) da copiare in Fogli Google
-└── docs/               # Frontend PWA (pubblicabile su GitHub Pages da /docs)
+├── apps-script/
+│   ├── Code.gs               # Backend Google Apps Script calibrato sul foglio
+│   └── SETUP.md              # Guida deploy Web App + PIN
+├── docs/                     # Frontend PWA (pubblicabile su GitHub Pages da /docs)
+│   ├── index.html            # Interfaccia cassa mobile-first (CSP restrittiva)
+│   ├── labels.html           # Generatore e stampa A4 etichette QR 100% offline
+│   ├── manifest.json         # Manifest PWA ("Aggiungi a schermata Home")
+│   ├── sw.js                 # Service Worker offline-first
+│   ├── js/                   # Moduli ES (app, store, api, scanner, labels)
+│   ├── icons/                # Icone SVG e PNG (192x192, 512x512)
+│   └── vendor/               # Librerie vendored con checksum SHA-256 (INTEGRITY.json)
+├── tests/                    # Suite DevSecOps (funzionali, AppSec, SAST, offline)
+└── .github/workflows/
+    └── devsecops.yml         # CI automatica su push e PR
 ```
 
-## Roadmap passo passo (un commit per step)
+## Avvio rapido (3 passaggi)
 
-1. **Setup repository** — struttura cartelle e piano di lavoro.
-2. **Backend (`apps-script/Code.gs`)** — `doGet` (catalogo e giacenze) + `doPost` (registrazione vendite con `LockService`, anti-duplicati `txId`, PIN di sicurezza e gestione riga `TOTALI`).
-3. **PWA base + configurazione** — interfaccia cassa mobile-first, impostazioni (URL script, PIN, nome mercatino del giorno) e ricerca manuale prodotti.
-4. **Scanner QR live** — integrazione `html5-qrcode` in locale, bip/vibrazione, controllo rimanenze in tempo reale e registrazione one-tap (Contanti / POS / Satispay).
-5. **Modalità offline & sync** — Service Worker (`sw.js`), `manifest.json`, coda locale in `localStorage`, aggiornamento ottimistico delle giacenze e sincronizzazione in blocco.
-6. **Stampa etichette QR** — pagina dedicata per generare e stampare fogli di etichette QR pronte al taglio.
+### 1. Collega Google Sheets (Backend)
+Segui la guida passo passo in [`apps-script/SETUP.md`](apps-script/SETUP.md):
+- Incolla `apps-script/Code.gs` in **Estensioni → Apps Script**.
+- Esegui `setupPin()` per generare il tuo `API_PIN` segreto e `testLetturaCatalogo()` per verificare la lettura dei 65 articoli.
+- Pubblica come **App web** (*Esegui come: Io*, *Chi ha accesso: Chiunque*) e copia l'URL `/exec`.
+
+### 2. Attiva GitHub Pages (Frontend HTTPS)
+1. Su GitHub apri questo repository → **Settings → Pages**.
+2. Sotto **Build and deployment → Source** seleziona **Deploy from a branch**.
+3. Scegli branch **`Main`** e cartella **`/docs`**, poi clicca **Save**.
+4. Dopo ~1 minuto la tua PWA sarà online in HTTPS su:
+   `https://titangra16.github.io/mercatini-3d-pos/`
+
+### 3. Configura sullo smartphone
+1. Apri l'URL GitHub Pages dal telefono e aggiungilo alla **Schermata Home**.
+2. Vai su **Impostazioni**, inserisci **URL `/exec`** e **PIN**, poi premi **Salva e aggiorna catalogo**.
+3. Prima del mercatino puoi stampare i cartellini QR direttamente dalla scheda **Etichette QR** (100% offline).
+
+## Sicurezza & Test (DevSecOps)
+
+Zero dipendenze npm runtime: tutti i test girano nativamente con Node.js 22:
+
+```bash
+node --test tests/*.test.mjs
+```
+
+Controlli inclusi nella pipeline CI (`.github/workflows/devsecops.yml`):
+- **Integrità foglio**: verifica che le formule (`D, E, G, I, J, K`), la convalida pagamenti (`L`) e la riga `TOTALI` (riga 305 + auto-espansione) non vengano mai danneggiate.
+- **Autenticazione**: blocco totale se `API_PIN` non è configurato, confronto constant-time del PIN, validazione strict dell'host `https://script.google.com/macros/s/.../exec` lato client.
+- **Protezione CWE-1236 (Formula Injection)**: rifiuto codici malevoli e sanitizzazione automatica di `=`, `+`, `-`, `@` nei testi scritti sul foglio.
+- **Protezione XSS & CSP**: zero `innerHTML`/`eval`/`new Function`, Content-Security-Policy restrittiva su ogni pagina HTML.
+- **Integrità Supply Chain**: librerie vendorizzate offline (`html5-qrcode`, `qrcode-generator`) verificate con hash SHA-256 in `docs/vendor/INTEGRITY.json`.
+- **Coerenza Offline**: verifica automatica che ogni file dichiarato in `manifest.json` e `sw.js` esista davvero in `docs/`.
