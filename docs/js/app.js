@@ -144,6 +144,7 @@ function switchView(viewName) {
   if (viewName !== 'settings') {
     hideTeamQr();
   }
+  renderFloatingCartBar();
   if (viewName === 'history') renderHistory();
   if (viewName === 'settings') renderSettings();
 }
@@ -805,6 +806,24 @@ function renderCashChange(grandTotal) {
   }
 }
 
+function renderFloatingCartBar() {
+  const bar = $('floating-cart-bar');
+  if (!bar) return;
+  const cart = store.getCart();
+  const visible = uiState.activeView === 'pos' && cart.items.length > 0;
+  bar.classList.toggle('hidden', !visible);
+  document.body.classList.toggle('has-floating-cart', visible);
+  if (!visible) return;
+
+  const summary = computeCartTotals(cart);
+  const badge = $('floating-cart-badge');
+  const totalEl = $('floating-cart-total');
+  if (badge) badge.textContent = String(summary.itemsCount);
+  if (totalEl) {
+    totalEl.textContent = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'Su foglio';
+  }
+}
+
 function renderCartCard() {
   const card = $('cart-card');
   if (!card) return;
@@ -812,10 +831,12 @@ function renderCartCard() {
   if (cart.items.length === 0) {
     card.classList.add('hidden');
     renderScanModeUi();
+    renderFloatingCartBar();
     return;
   }
 
   card.classList.remove('hidden');
+  renderFloatingCartBar();
   const summary = computeCartTotals(cart);
   $('cart-count-pill').textContent = summary.itemsCount === 1
     ? '1 pezzo'
@@ -1784,6 +1805,10 @@ function bindEvents() {
 
   $('btn-add-to-cart').addEventListener('click', () => handleAddToCart());
   $('btn-clear-cart').addEventListener('click', () => handleClearCart());
+  const floatingCartBtn = $('btn-floating-cart');
+  if (floatingCartBtn) {
+    floatingCartBtn.addEventListener('click', () => jumpToCartCheckout());
+  }
 
   $('cart-discount').addEventListener('input', (e) => {
     const val = Math.max(0, Math.min(10000, Number(e.target.value) || 0));

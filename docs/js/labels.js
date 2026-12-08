@@ -122,7 +122,18 @@ function initLabelsPage() {
 
         const brandEl = document.createElement('div');
         brandEl.className = 'qr-label-brand';
-        brandEl.textContent = 'Inventía';
+        const brandSpan = document.createElement('span');
+        brandSpan.textContent = 'Inventía';
+        const starSvg = document.createElementNS(SVG_NS, 'svg');
+        starSvg.setAttribute('viewBox', '0 0 24 24');
+        starSvg.setAttribute('fill', 'currentColor');
+        starSvg.setAttribute('aria-hidden', 'true');
+        starSvg.setAttribute('class', 'qr-label-star');
+        const starPath = document.createElementNS(SVG_NS, 'path');
+        starPath.setAttribute('d', 'M12 2C12.6 8.2 13.8 9.4 20 10C13.8 10.6 12.6 11.8 12 18C11.4 11.8 10.2 10.6 4 10C10.2 9.4 11.4 8.2 12 2Z');
+        starSvg.appendChild(starPath);
+        brandEl.appendChild(brandSpan);
+        brandEl.appendChild(starSvg);
         card.appendChild(brandEl);
 
         const svgWrap = document.createElement('div');

@@ -279,6 +279,23 @@ describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ott
     assert.match(html, /id="btn-burst-checkout"/);
     assert.match(js, /function handleBurstScanToCart\(rawCode\)/);
   });
+
+  it('Design System Inventía (UI/UX Pro Max & Frontend Design): palette ufficiale, barra carrello thumb-zone, safe-area e prefers-reduced-motion', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('docs/index.html', 'utf8');
+    const css = fs.readFileSync('docs/styles.css', 'utf8');
+    const labelsJs = fs.readFileSync('docs/js/labels.js', 'utf8');
+
+    assert.match(html, /id="floating-cart-bar"/);
+    assert.match(html, /id="btn-floating-cart"/);
+    assert.match(css, /--brand:\s*#2F767C/i);
+    assert.match(css, /--gold:\s*#C29342/i);
+    assert.match(css, /--bg:\s*#F8F5EF/i);
+    assert.match(css, /env\(safe-area-inset-top/);
+    assert.match(css, /env\(safe-area-inset-bottom/);
+    assert.match(css, /prefers-reduced-motion:\s*reduce/);
+    assert.match(labelsJs, /qr-label-star/);
+  });
 });
 
 describe('PWA API Client — Sicurezza URL, CORS-safe POST e gestione errori', () => {
