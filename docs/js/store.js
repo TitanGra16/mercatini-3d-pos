@@ -269,7 +269,9 @@ export function createStore(storageBackend) {
     return {
       ...DEFAULT_CATALOG_STATE,
       ...data,
-      products: Array.isArray(data.products) ? data.products : [],
+      products: Array.isArray(data.products)
+        ? data.products.filter((p) => p && p.marketActive !== false)
+        : [],
       markets: Array.isArray(data.markets) ? data.markets : [],
       paymentMethods:
         Array.isArray(data.paymentMethods) && data.paymentMethods.length > 0

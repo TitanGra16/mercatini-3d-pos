@@ -102,11 +102,16 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     return postAction(apiUrl, pin, { action: 'addMarket', name, date, place });
   }
 
+  async function syncMarketCatalog(apiUrl, pin) {
+    return postAction(apiUrl, pin, { action: 'syncMarketCatalog' });
+  }
+
   return {
     ping,
     fetchBootstrap,
     recordSales,
     undoSale,
-    addMarket
+    addMarket,
+    syncMarketCatalog
   };
 }

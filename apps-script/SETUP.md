@@ -37,3 +37,15 @@ https://script.google.com/macros/s/TUO_ID/exec?pin=TUO_PIN&action=ping
 Se risponde `{"ok":true,"action":"ping",...}`, il backend è pronto!
 
 > **Nota importante per aggiornamenti futuri**: se in futuro modifichi `Code.gs`, per rendere attive le modifiche vai su **Esegui il deployment → Gestisci deployment → icona matita (Modifica) → Versione: Nuova versione → Esegui il deployment**. In questo modo l'URL `/exec` resta sempre lo stesso!
+
+## 5. Allineare il Catalogo ai 31 Articoli Mercatino (Colonna `U: Mercatino`)
+
+Dopo aver aggiornato `Code.gs` e pubblicato la **Nuova versione** del deployment, puoi allineare in automatico `Catalogo & Magazzino` in uno di questi due modi equivalenti:
+
+- **Dalla Web App POS**: vai in **Impostazioni** e premi **Allinea Foglio ai 31 Articoli Mercatino**;
+- **Oppure dall'editor Apps Script**: scegli la funzione **`allineaCatalogoMercatini`** dal menu in alto e premi **Esegui**.
+
+Lo script:
+1. Aggiunge la colonna **`U` (`Mercatino`: `Sì` / `No`)** senza spostare nessuna colonna esistente;
+2. Aggiorna nomi, pesi in grammi, tempi, costi accessori e prezzi di vendita dei **31 prodotti da mercatino** (aggiungendo anche i nuovi codici `3D-066..3D-073`) **senza toccare mai `Qtà Prodotta` (`Col L`) né le formule**;
+3. Imposta `No` sugli altri progetti di laboratorio così la Cassa POS e la stampa **Etichette QR A4** mostrano solo gli articoli con `Mercatino = Sì` (se in futuro vorrete portare un altro articolo, basterà cambiare `No` → `Sì` nella colonna `U`!).

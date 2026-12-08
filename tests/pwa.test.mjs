@@ -411,14 +411,28 @@ describe('PWA Offline — Coerenza Manifest e Service Worker', () => {
     assert.equal(qr.isDark(0, 0), true); // angolo del finder pattern sempre scuro
   });
 
-  it('Il dataset Demo ha codici validi, mercatini e metodi di pagamento allineati al foglio Google', async () => {
+  it('Il dataset Demo contiene i 31 articoli reali da mercatino con codici validi e prezzi confermati', async () => {
     const { DEMO_DATASET } = await import('../docs/js/demo-data.js');
-    assert.ok(DEMO_DATASET.products.length >= 8);
-    assert.ok(DEMO_DATASET.markets.length >= 1);
+    assert.equal(DEMO_DATASET.products.length, 31);
+    assert.ok(DEMO_DATASET.markets.length >= 2);
     assert.deepEqual(DEMO_DATASET.paymentMethods, ['Contanti', 'POS / Carta', 'Satispay', 'Bonifico', 'Altro']);
     for (const p of DEMO_DATASET.products) {
       assert.equal(extractProductCode(p.code), p.code);
       assert.equal(typeof p.price, 'number');
+      assert.equal(p.marketActive, true);
+      assert.equal(/conigli/i.test(p.name), false);
     }
+
+    // Store filtra eventuali articoli con marketActive: false in cache
+    const store = createStore(createMemoryStorage());
+    store.saveCatalogState({
+      products: [
+        { code: '3D-001', name: 'Bradipo Flexi', price: 3, marketActive: true },
+        { code: '3D-012', name: 'Mucca Articolata', price: 3, marketActive: false }
+      ]
+    });
+    assert.equal(store.getCatalogState().products.length, 1);
+    assert.equal(store.getCatalogState().products[0].code, '3D-001');
   });
 });
+

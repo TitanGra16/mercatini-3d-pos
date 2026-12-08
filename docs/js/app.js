@@ -1917,6 +1917,51 @@ function bindEvents() {
     }
   });
 
+  const syncMarketCatBtn = $('btn-sync-market-catalog');
+  if (syncMarketCatBtn) {
+    syncMarketCatBtn.addEventListener('click', async () => {
+      const saved = store.getSettings();
+      const apiUrl = ($('input-api-url').value || saved.apiUrl || '').trim();
+      const pin = ($('input-api-pin').value || saved.pin || '').trim();
+
+      if (!isValidAppsScriptUrl(apiUrl) || !pin) {
+        showToast('Inserisci prima URL Apps Script (/exec) e PIN qui sopra.', 'error');
+        return;
+      }
+
+      syncMarketCatBtn.disabled = true;
+      const originalText = syncMarketCatBtn.textContent;
+      syncMarketCatBtn.textContent = 'Allineamento foglio in corso...';
+      try {
+        const res = await api.syncMarketCatalog(apiUrl, pin);
+        uiState.demoMode = false;
+        try {
+          localStorage.removeItem(DEMO_FLAG_KEY);
+        } catch (_) {}
+        store.saveSettings({ apiUrl, pin });
+        store.saveCatalogState({
+          products: res.products || [],
+          spreadsheetName: res.spreadsheetName || store.getCatalogState().spreadsheetName,
+          lastSync: res.timestamp || new Date().toISOString()
+        });
+        uiState.lastCatalogCheckAt = Date.now();
+        renderHeaderAndMarkets();
+        renderCatalog();
+        renderSettings();
+        const stats = res.sync || {};
+        showToast(
+          `Foglio allineato: ${stats.activeCount || (res.products || []).length} articoli mercatino attivi (${stats.insertedCount || 0} nuovi, ${stats.archivedCount || 0} nascosti).`,
+          'success'
+        );
+      } catch (err) {
+        showToast(`Allineamento fallito: ${err.message}`, 'error');
+      } finally {
+        syncMarketCatBtn.disabled = false;
+        syncMarketCatBtn.textContent = originalText;
+      }
+    });
+  }
+
   // Fallback scanner button finché non viene caricato il modulo scanner.js
   $('btn-toggle-scanner').addEventListener('click', async () => {
     if (!uiState.scannerController) {

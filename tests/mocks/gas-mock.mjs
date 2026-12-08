@@ -113,13 +113,14 @@ function hasInvalidLocaleSeparator(formula, locale) {
 }
 
 export class MockSheet {
-  constructor(name, locale = 'it_IT') {
+  constructor(name, locale = 'it_IT', maxCol = 26) {
     this.name = name;
     this.locale = locale;
     this.cells = new Map();       // "r:c" -> value
     this.formulas = new Map();    // "r:c" -> formula string
     this.validations = new Map(); // "r:c" -> validation rule
     this.maxRow = 0;
+    this.maxCol = maxCol;
   }
 
   key(r, c) {
@@ -139,6 +140,7 @@ export class MockSheet {
     }
     this.cells.set(k, val);
     if (r > this.maxRow) this.maxRow = r;
+    if (c > this.maxCol) this.maxCol = c;
   }
 
   clearCellValue(r, c) {
@@ -158,6 +160,7 @@ export class MockSheet {
       this.cells.set(k, '');
     }
     if (r > this.maxRow) this.maxRow = r;
+    if (c > this.maxCol) this.maxCol = c;
   }
 
   getCellFormula(r, c) {
@@ -166,6 +169,27 @@ export class MockSheet {
 
   getLastRow() {
     return this.maxRow;
+  }
+
+  getMaxColumns() {
+    return this.maxCol;
+  }
+
+  insertColumnAfter(afterCol) {
+    const shiftMap = (map) => {
+      const next = new Map();
+      for (const [k, v] of map.entries()) {
+        const [r, c] = k.split(':').map(Number);
+        const newC = c > afterCol ? c + 1 : c;
+        next.set(`${r}:${newC}`, v);
+      }
+      return next;
+    };
+    this.cells = shiftMap(this.cells);
+    this.formulas = shiftMap(this.formulas);
+    this.validations = shiftMap(this.validations);
+    this.maxCol += 1;
+    return this;
   }
 
   insertRowsBefore(beforeRow, count) {
@@ -192,7 +216,13 @@ export class MockSheet {
       const r1 = Number(match[2]);
       const c2 = match[3] ? colToIndex(match[3]) : c1;
       const r2 = match[4] ? Number(match[4]) : r1;
+      if (c2 > this.maxCol) {
+        throw new Error(`Exception: Those columns are out of bounds (requested col ${c2}, maxCol ${this.maxCol})`);
+      }
       return new MockRange(this, r1, c1, r2 - r1 + 1, c2 - c1 + 1);
+    }
+    if (col + numCols - 1 > this.maxCol) {
+      throw new Error(`Exception: Those columns are out of bounds (requested col ${col + numCols - 1}, maxCol ${this.maxCol})`);
     }
     return new MockRange(this, rowOrA1, col, numRows, numCols);
   }
@@ -266,8 +296,8 @@ export function createGasTestEnv({
   const sep = /^(en|ja|zh|ko)/i.test(locale) ? ',' : ';';
   const sheets = new Map();
 
-  // 1. Catalogo & Magazzino (righe 6..125, TOTALI a 126)
-  const catalogo = new MockSheet('Catalogo & Magazzino', locale);
+  // 1. Catalogo & Magazzino (righe 6..125, TOTALI a 126, 20 colonne A..T come il foglio originale)
+  const catalogo = new MockSheet('Catalogo & Magazzino', locale, 20);
   const sampleProducts = [
     [6, '3D-001', 'Bradipo Articolato', 'Mini Animali Articolati', 'PLA', 'Grigio / Azzurro', 3, 9, 6, 3, 4, 'Ristampare'],
     [7, '3D-002', 'Camaleonte Flexi', 'Mini Animali Articolati', 'PLA', 'Verde', 3, 12, 0, 12, 4, 'Disponibile'],
@@ -402,7 +432,18 @@ export function createGasTestEnv({
       catalogo.cells.set(catalogo.key(r, 13), sold);
       const prod = catalogo.getCellValue(r, 12);
       if (prod !== '' && prod !== null && prod !== undefined) {
-        catalogo.setCellValue(r, 14, Number(prod) - sold);
+        const rem = Number(prod) - sold;
+        catalogo.cells.set(catalogo.key(r, 14), rem);
+        const minS = Number(catalogo.getCellValue(r, 15) || 0);
+        const st = rem <= 0 ? 'Esaurito' : (rem <= minS ? 'Ristampare' : 'Disponibile');
+        if (!catalogo.getCellFormula(r, 16) || !hasInvalidLocaleSeparator(catalogo.getCellFormula(r, 16), locale)) {
+          catalogo.cells.set(catalogo.key(r, 16), st);
+        }
+      } else {
+        catalogo.cells.set(catalogo.key(r, 14), '');
+        if (!catalogo.getCellFormula(r, 16) || !hasInvalidLocaleSeparator(catalogo.getCellFormula(r, 16), locale)) {
+          catalogo.cells.set(catalogo.key(r, 16), 'Da inserire');
+        }
       }
     }
   }

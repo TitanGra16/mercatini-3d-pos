@@ -18,6 +18,7 @@ const CONFIG = {
   SHEET_CATALOGO: 'Catalogo & Magazzino',
   CATALOGO_START_ROW: 6,
   CATALOGO_TOTAL_LABEL: 'TOTALI',
+  CATALOGO_MARKET_COL: 21, // Colonna U: "Mercatino" ("Sì" / "No")
 
   SHEET_VENDITE: 'Registro Vendite',
   VENDITE_START_ROW: 5,
@@ -185,6 +186,20 @@ function doPost(e) {
       });
     }
 
+    if (action === 'syncMarketCatalog') {
+      const syncResult = syncMarketCatalog_(ss);
+      SpreadsheetApp.flush();
+
+      return jsonResponse_({
+        ok: true,
+        action: 'syncMarketCatalog',
+        timestamp: new Date().toISOString(),
+        spreadsheetName: ss.getName(),
+        sync: syncResult,
+        products: readCatalog_(ss)
+      });
+    }
+
     return jsonResponse_({ ok: false, error: 'Azione non supportata: ' + action });
   } catch (err) {
     return jsonResponse_({
@@ -204,7 +219,14 @@ function doPost(e) {
  * LETTURA DATI (CATALOGO, MERCATINI, PAGAMENTI, ULTIME VENDITE)
  * ============================================================================ */
 
-function readCatalog_(ss) {
+function isMarketActiveFlag_(rawVal) {
+  const v = String(rawVal === null || rawVal === undefined ? '' : rawVal).trim().toUpperCase();
+  if (!v) return true; // Retrocompatibile se la colonna U non è ancora compilata
+  return !(v === 'NO' || v === 'N' || v === 'FALSE' || v === '0');
+}
+
+function readCatalog_(ss, options) {
+  const includeInactive = Boolean(options && options.includeInactive);
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
   const totalRow = findTotalRow_(sheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
   const lastDataRow = totalRow > CONFIG.CATALOGO_START_ROW
@@ -216,14 +238,22 @@ function readCatalog_(ss) {
   }
 
   const numRows = lastDataRow - CONFIG.CATALOGO_START_ROW + 1;
-  // Colonne A (1) .. P (16)
-  const values = sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, 16).getValues();
+  const maxCols = typeof sheet.getMaxColumns === 'function'
+    ? sheet.getMaxColumns()
+    : CONFIG.CATALOGO_MARKET_COL;
+  const colsToRead = maxCols >= CONFIG.CATALOGO_MARKET_COL ? CONFIG.CATALOGO_MARKET_COL : 16;
+  const values = sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, colsToRead).getValues();
   const products = [];
 
   for (let i = 0; i < values.length; i++) {
     const row = values[i];
     const code = String(row[0] || '').trim();
     if (!code) continue;
+
+    const marketActive = colsToRead >= CONFIG.CATALOGO_MARKET_COL
+      ? isMarketActiveFlag_(row[CONFIG.CATALOGO_MARKET_COL - 1])
+      : true;
+    if (!includeInactive && !marketActive) continue;
 
     products.push({
       row: CONFIG.CATALOGO_START_ROW + i,
@@ -237,7 +267,8 @@ function readCatalog_(ss) {
       sold: toNumber_(row[12], 0),           // Col M: Qtà Venduta
       remaining: toNullableNumber_(row[13]), // Col N: Rimanenti
       minStock: toNullableNumber_(row[14]),  // Col O: Scorta Min.
-      stockStatus: String(row[15] || '').trim() // Col P: Stato Scorta
+      stockStatus: String(row[15] || '').trim(), // Col P: Stato Scorta
+      marketActive: marketActive
     });
   }
 
@@ -337,7 +368,7 @@ function recordSales_(ss, salesList) {
   const validPayments = readPaymentMethods_(ss);
   const processedSet = loadProcessedTxIds_();
 
-  const catalogItems = readCatalog_(ss);
+  const catalogItems = readCatalog_(ss, { includeInactive: true });
   const stockByCode = new Map();
   for (let c = 0; c < catalogItems.length; c++) {
     const p = catalogItems[c];
@@ -1172,3 +1203,271 @@ function riparaFormuleRegistroVendite() {
   );
   return repairedFormulas;
 }
+
+/* ============================================================================
+ * ALLINEAMENTO CATALOGO MERCATINI (31 ARTICOLI ATTIVI + FILTRO COLONNA U)
+ * ============================================================================ */
+
+const MARKET_PRODUCTS_CATALOG_ = [
+  // 1. Mini Animali Articolati (tutti 3 €, esclusi Coniglio, Mucca, Tigre, T-Rex, Dino Largo)
+  { code: '3D-001', name: 'Bradipo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Nero / Bianco / Grigio', weight: 6.1, hours: 0.53, extra: 0, price: 3, minStock: 4, note: 'Scheda tecnica: piatto 10 pz (48g+13g scarti)' },
+  { code: '3D-002', name: 'Camaleonte Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Verde', weight: 5.0, hours: 0.22, extra: 0, price: 3, minStock: 4, note: 'Piatto 01/12 (~12 pz)' },
+  { code: '3D-003', name: 'Apina Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Giallo / Nero', weight: 4.5, hours: 0.30, extra: 0, price: 3, minStock: 4, note: 'Scheda tecnica: piatto 10 pz (33g+12g scarti)' },
+  { code: '3D-004', name: 'Squalo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Azzurro / Nero', weight: 5.2, hours: 0.32, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: piatto 10 pz (42g+10g scarti)' },
+  { code: '3D-005', name: 'Lontra Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Marrone / Nero', weight: 3.2, hours: 0.20, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: piatto 5 pz (11g+5g scarti)' },
+  { code: '3D-006', name: 'Dromedario Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Marrone / Nero / Bianco', weight: 6.0, hours: 0.41, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (24g+6g scarti)' },
+  { code: '3D-007', name: 'Maialino Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Rosa / Nero', weight: 7.4, hours: 0.49, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (32g+5g scarti)' },
+  { code: '3D-008', name: 'Manta Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Azzurro / Nero / Bianco', weight: 5.6, hours: 0.40, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (21g+7g scarti)' },
+  { code: '3D-011', name: 'Dinosauro Mini Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Rosso / Bianco / Giallo', weight: 7.2, hours: 0.44, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (16g+20g scarti)' },
+  { code: '3D-014', name: 'Sdentato Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Nero / Bianco / Rosso / Verde', weight: 5.2, hours: 0.38, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (15g+11g scarti)' },
+  { code: '3D-066', name: 'Furia Chiara Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Bianco / Azzurro / Nero', weight: 4.8, hours: 0.36, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (13g+11g scarti)' },
+  { code: '3D-067', name: 'Draghetto Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Blu / Rosso / Bianco', weight: 7.5, hours: 0.45, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: Draghetti blu / mini rossi' },
+  { code: '3D-068', name: 'Coccodrillo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Verde / Bianco / Nero', weight: 4.7, hours: 0.39, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto Lontre e Coccodrilli' },
+
+  // 2. Addobbi & Natale
+  { code: '3D-015', name: 'Pallina di Natale con Iniziale', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso / Blu / Verde', weight: 5.5, hours: 0.33, extra: 0.10, price: 4, minStock: 10, note: 'Codice QR unico (include nastro 0,10 €)' },
+  { code: '3D-017', name: 'Pallina Grinch Multicolore', category: 'Addobbi & Natale', material: 'PLA Silk / Multicolore', variant: 'Verde / Rosso / Bianco / Nero', weight: 10.8, hours: 0.76, extra: 0, price: 4, minStock: 4, note: 'Scheda tecnica: piatto 6 pz (53g+12g scarti)' },
+  { code: '3D-023', name: 'Presepe Grande', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 56.0, hours: 1.83, extra: 0, price: 8, minStock: 1, note: 'Scheda tecnica: 48g+8g scarti (QR unico Bianco/Rosso)' },
+  { code: '3D-069', name: 'Presepe Piccolo', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 28.0, hours: 0.95, extra: 0, price: 5, minStock: 2, note: 'Formato piccolo (QR unico Bianco/Rosso)' },
+  { code: '3D-025', name: 'Portatovaglioli Natalizio Grande', category: 'Addobbi & Natale', material: 'PLA', variant: 'Rosso / Bianco', weight: 67.0, hours: 2.10, extra: 0, price: 10, minStock: 1, note: 'Scheda tecnica: Porta tovaglioli albero 67g' },
+  { code: '3D-070', name: 'Portatovaglioli Natalizio Piccolo', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 34.0, hours: 1.10, extra: 0, price: 5, minStock: 2, note: 'Scheda tecnica: Albero con palline 34g' },
+
+  // 3. Orecchini & Gioielli (Fiocco di neve escluso)
+  { code: '3D-071', name: 'Orecchini Grinch (Paio)', category: 'Orecchini & Gioielli', material: 'PLA Silk / Multicolore', variant: 'Verde / Rosso / Bianco / Nero', weight: 2.8, hours: 0.14, extra: 0.15, price: 5, minStock: 2, note: 'Scheda tecnica: Orecchini mano Grinch (include minuterie)' },
+  { code: '3D-028', name: 'Orecchini Mandala (Paio)', category: 'Orecchini & Gioielli', material: 'PLA', variant: 'Bianco / Nero', weight: 2.0, hours: 0.15, extra: 0.15, price: 3, minStock: 4, note: 'Include ganci, anellini e bustina' },
+  { code: '3D-030', name: 'Orecchini Zampetta di Cane (Paio)', category: 'Orecchini & Gioielli', material: 'PLA', variant: 'Rosso / Nero / Bianco', weight: 0.7, hours: 0.09, extra: 0.15, price: 3, minStock: 3, note: 'Include base lobo e bustina' },
+
+  // 4. Portachiavi & Segnalibri
+  { code: '3D-032', name: 'Portachiavi Lettera', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Blu / Rosso / Giallo', weight: 3.4, hours: 0.15, extra: 0.11, price: 3, minStock: 10, note: 'QR unico Blu/Rosso/Giallo (include anello + packaging 0,11 €)' },
+  { code: '3D-034', name: 'Portachiavi Logo F1', category: 'Portachiavi & Segnalibri', material: 'PLA Silk / Multicolore', variant: 'Rosso / Bianco / Nero', weight: 24.4, hours: 0.35, extra: 0.11, price: 3, minStock: 4, note: 'Scheda tecnica: 73,2g/3 pz con spurgo + anello/packaging' },
+  { code: '3D-072', name: 'Portachiavi One Piece Luffy', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Bianco / Multicolore', weight: 3.7, hours: 0.23, extra: 0.11, price: 3, minStock: 4, note: 'Scheda tecnica: Teste Luffy piatto 10 pz + anello/packaging' },
+  { code: '3D-039', name: 'Segnalibro Loch Ness', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Azzurro', weight: 3.3, hours: 0.13, extra: 0, price: 4, minStock: 3, note: 'Scheda tecnica: Mostro Loch Ness azzurro (13g/4 pz)' },
+
+  // 5. Decorazioni Casa & Regali
+  { code: '3D-042', name: 'Porta Foto Mamma', category: 'Decorazioni Casa & Regali', material: 'PLA', variant: 'Rosso / Bianco', weight: 104.0, hours: 3.17, extra: 0, price: 12, minStock: 1, note: 'Scheda tecnica: Mamma porta foto 104g (190 min)' },
+  { code: '3D-073', name: 'Porta Foto Nonni', category: 'Decorazioni Casa & Regali', material: 'PLA', variant: 'Bianco', weight: 39.0, hours: 1.25, extra: 0, price: 10, minStock: 1, note: 'Scheda tecnica: Nonni porta foto 39g (75 min)' },
+
+  // 6. Giochi, Modellini & Tech
+  { code: '3D-057', name: 'Tris con Scatola', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Nero / Blu / Bianco / Giallo', weight: 76.0, hours: 2.25, extra: 0, price: 8, minStock: 2, note: 'Set completo: scatola/tappo 64g + 5 X (6g) + 5 O (6g)' },
+  { code: '3D-058', name: 'Reggi Telefono da Scrivania', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Rosa / Rosso / Ottanio', weight: 38.0, hours: 1.28, extra: 0, price: 6, minStock: 2, note: 'Scheda tecnica: Stand telefono scrivania (36g+2g)' },
+  { code: '3D-059', name: 'Reggi Telefono da Viaggio', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Azzurro / Blu', weight: 31.0, hours: 1.08, extra: 0, price: 5, minStock: 2, note: 'Scheda tecnica: Supporto telefono compatto viaggio (30g+1g)' }
+];
+
+function buildCanonicalCatalogFormulas_(rowNum, salesEnd, sep) {
+  const r = rowNum;
+  return {
+    9: '=IF(A' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*IFERROR(INDEX(\'Costi & Parametri\'!$C$14:$C$19' + sep + 'MATCH(D' + r + sep + '\'Costi & Parametri\'!$A$14:$A$19' + sep + '0))' + sep + '0)*(1+\'Costi & Parametri\'!$B$9)+N(G' + r + ')*\'Costi & Parametri\'!$B$8+N(H' + r + '))',
+    11: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '="")' + sep + '""' + sep + 'J' + r + '-I' + r + ')',
+    13: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$C$5:$C$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$F$5:$F$' + salesEnd + '))',
+    14: '=IF(OR(A' + r + '=""' + sep + 'L' + r + '="")' + sep + '""' + sep + 'L' + r + '-M' + r + ')',
+    16: '=IF(A' + r + '=""' + sep + '""' + sep + 'IF(L' + r + '=""' + sep + '"Da inserire"' + sep + 'IF(N' + r + '<=0' + sep + '"Esaurito"' + sep + 'IF(N' + r + '<=O' + r + sep + '"Ristampare"' + sep + '"Disponibile"))))',
+    17: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '="")' + sep + '""' + sep + 'IFERROR(K' + r + '/J' + r + sep + '0))',
+    18: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$C$5:$C$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$I$5:$I$' + salesEnd + '))',
+    19: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '=""' + sep + 'N' + r + '="")' + sep + '""' + sep + 'MAX(0' + sep + 'N' + r + ')*J' + r + ')'
+  };
+}
+
+function ensureCatalogRowFormulas_(ss, sheet, targetRow, salesEnd, sep) {
+  const formulaCols = [9, 11, 13, 14, 16, 17, 18, 19];
+  const fallbackMap = buildCanonicalCatalogFormulas_(targetRow, salesEnd, sep);
+  const templateRow = CONFIG.CATALOGO_START_ROW;
+
+  for (let i = 0; i < formulaCols.length; i++) {
+    const col = formulaCols[i];
+    const dst = sheet.getRange(targetRow, col);
+    const existingFormula = dst.getFormula();
+    if (existingFormula && !isSpreadsheetErrorValue_(dst.getValue())) {
+      continue;
+    }
+    const src = targetRow !== templateRow ? sheet.getRange(templateRow, col) : null;
+    if (src && src.getFormula() && !isSpreadsheetErrorValue_(src.getValue())) {
+      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    } else {
+      dst.setFormula(fallbackMap[col]);
+    }
+  }
+}
+
+/**
+ * Allinea in modo non distruttivo "Catalogo & Magazzino" ai 31 prodotti portati ai mercatini:
+ *  - Aggiunge la colonna U ("Mercatino": "Sì" / "No") se non esiste ancora;
+ *  - Aggiorna nomi, varianti, pesi (g), tempi (h), costi extra (€) e prezzi (€) dei 31 articoli attivi;
+ *  - Imposta "No" sugli articoli di laboratorio non portati ai mercatini senza cancellarli;
+ *  - NON modifica MAI la colonna L ("Qtà Prodotta") né sovrascrive le formule (I, K, M, N, P, Q, R, S).
+ */
+function syncMarketCatalog_(ss) {
+  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
+  const mCol = CONFIG.CATALOGO_MARKET_COL;
+
+  if (typeof sheet.getMaxColumns === 'function' && sheet.getMaxColumns() < mCol) {
+    while (sheet.getMaxColumns() < mCol) {
+      sheet.insertColumnAfter(sheet.getMaxColumns());
+    }
+  }
+
+  // Intestazioni colonna U (riga 4 e riga 5)
+  const tHeader4 = sheet.getRange(4, 20);
+  const uHeader4 = sheet.getRange(4, mCol);
+  if (typeof tHeader4.copyTo === 'function') {
+    tHeader4.copyTo(uHeader4, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    sheet.getRange(5, 20).copyTo(sheet.getRange(5, mCol), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  }
+  uHeader4.setValue('FILTRO POS');
+  sheet.getRange(5, mCol).setValue('Mercatino');
+
+  let totalRow = findTotalRow_(sheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
+  if (totalRow < CONFIG.CATALOGO_START_ROW) {
+    throw new Error('Riga TOTALI non trovata nel foglio "' + CONFIG.SHEET_CATALOGO + '".');
+  }
+
+  const specByCode = new Map();
+  for (let i = 0; i < MARKET_PRODUCTS_CATALOG_.length; i++) {
+    const spec = MARKET_PRODUCTS_CATALOG_[i];
+    specByCode.set(spec.code.toUpperCase(), spec);
+  }
+
+  let lastDataRow = totalRow - 1;
+  const numRows = Math.max(0, lastDataRow - CONFIG.CATALOGO_START_ROW + 1);
+  const existingValues = numRows > 0
+    ? sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, mCol).getValues()
+    : [];
+
+  const seenActiveCodes = new Set();
+  const freeRows = [];
+  let updatedCount = 0;
+  let archivedCount = 0;
+  let insertedCount = 0;
+
+  const sep = getFormulaArgSeparator_(ss);
+  const salesEnd = getSalesEndRow_(ss);
+
+  for (let rIdx = 0; rIdx < existingValues.length; rIdx++) {
+    const rowNum = CONFIG.CATALOGO_START_ROW + rIdx;
+    const row = existingValues[rIdx];
+    const rawCode = String(row[0] || '').trim().toUpperCase();
+
+    if (!rawCode) {
+      freeRows.push(rowNum);
+      continue;
+    }
+
+    const spec = specByCode.get(rawCode);
+    if (spec) {
+      // Aggiorna solo colonne di input B..H (2..8), J (10), O (15 se vuota), T (20 se vuota) e U (21)
+      sheet.getRange(rowNum, 2, 1, 7).setValues([[
+        spec.name,
+        spec.category,
+        spec.material,
+        spec.variant,
+        spec.weight,
+        spec.hours,
+        spec.extra > 0 ? spec.extra : ''
+      ]]);
+      sheet.getRange(rowNum, 10).setValue(spec.price);
+      if (row[14] === '' || row[14] === null || row[14] === undefined) {
+        sheet.getRange(rowNum, 15).setValue(spec.minStock);
+      }
+      if (!String(row[19] || '').trim() && spec.note) {
+        sheet.getRange(rowNum, 20).setValue(spec.note);
+      }
+      sheet.getRange(rowNum, mCol).setValue('Sì');
+      ensureCatalogRowFormulas_(ss, sheet, rowNum, salesEnd, sep);
+      seenActiveCodes.add(rawCode);
+      updatedCount++;
+    } else {
+      // Articolo di laboratorio non portato ai mercatini -> resta in archivio con "No"
+      sheet.getRange(rowNum, mCol).setValue('No');
+      archivedCount++;
+    }
+  }
+
+  // Inserisce i nuovi articoli mercatino non ancora presenti sul foglio
+  const missingSpecs = [];
+  for (let i = 0; i < MARKET_PRODUCTS_CATALOG_.length; i++) {
+    const spec = MARKET_PRODUCTS_CATALOG_[i];
+    if (!seenActiveCodes.has(spec.code.toUpperCase())) {
+      missingSpecs.push(spec);
+    }
+  }
+
+  if (missingSpecs.length > freeRows.length) {
+    const needed = missingSpecs.length - freeRows.length;
+    sheet.insertRowsBefore(totalRow, needed);
+    for (let addIdx = 0; addIdx < needed; addIdx++) {
+      freeRows.push(totalRow + addIdx);
+    }
+    totalRow += needed;
+    lastDataRow = totalRow - 1;
+  }
+
+  for (let mIdx = 0; mIdx < missingSpecs.length; mIdx++) {
+    const spec = missingSpecs[mIdx];
+    const targetRow = freeRows.shift();
+
+    sheet.getRange(targetRow, 1, 1, 8).setValues([[
+      spec.code,
+      spec.name,
+      spec.category,
+      spec.material,
+      spec.variant,
+      spec.weight,
+      spec.hours,
+      spec.extra > 0 ? spec.extra : ''
+    ]]);
+    sheet.getRange(targetRow, 10).setValue(spec.price);
+    sheet.getRange(targetRow, 15).setValue(spec.minStock);
+    sheet.getRange(targetRow, 20, 1, 2).setValues([[spec.note || '', 'Sì']]);
+    ensureCatalogRowFormulas_(ss, sheet, targetRow, salesEnd, sep);
+    insertedCount++;
+  }
+
+  // Formula conteggio attivi sulla riga TOTALI in colonna U + menu a tendina Sì/No (se disponibile)
+  sheet.getRange(totalRow, mCol).setFormula(
+    '=COUNTIF(U' + CONFIG.CATALOGO_START_ROW + ':U' + lastDataRow + sep + '"Sì")&" attivi"'
+  );
+
+  if (typeof SpreadsheetApp.newDataValidation === 'function') {
+    const rule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Sì', 'No'], true)
+      .setAllowInvalid(false)
+      .build();
+    const flagRange = sheet.getRange(CONFIG.CATALOGO_START_ROW, mCol, lastDataRow - CONFIG.CATALOGO_START_ROW + 1, 1);
+    if (typeof flagRange.setDataValidation === 'function') {
+      flagRange.setDataValidation(rule);
+    }
+  }
+
+  // Se il catalogo si è espanso oltre riga 125, riallinea anche i range di Registro Vendite
+  healWorkbookFormulas_(ss);
+
+  return {
+    activeCount: MARKET_PRODUCTS_CATALOG_.length,
+    updatedCount: updatedCount,
+    insertedCount: insertedCount,
+    archivedCount: archivedCount,
+    totalCatalogRows: updatedCount + insertedCount + archivedCount
+  };
+}
+
+/**
+ * Funzione eseguibile con 1 clic dall'editor Google Apps Script (menu funzioni -> Esegui)
+ * per aggiornare il foglio "Catalogo & Magazzino" ai 31 articoli reali da mercatino.
+ */
+function allineaCatalogoMercatini() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const res = syncMarketCatalog_(ss);
+  SpreadsheetApp.flush();
+  Logger.log(
+    'Allineamento Catalogo Mercatini completato! Attivi: ' +
+      res.activeCount +
+      ' (aggiornati: ' +
+      res.updatedCount +
+      ', nuovi aggiunti: ' +
+      res.insertedCount +
+      ') | Archiviati (No): ' +
+      res.archivedCount
+  );
+  return res;
+}
+
