@@ -1740,4 +1740,96 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* ==========================================================================
+   Modalità Scansione Continua a Raffica -> Carrello
+   ========================================================================== */
+
+.icon-xs {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.scan-mode-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
+}
+
+.scan-mode-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.scan-mode-btn:hover {
+  color: var(--ink);
+}
+
+.scan-mode-btn.is-active {
+  background: var(--surface);
+  color: var(--brand-deep);
+  box-shadow: var(--shadow-xs);
+}
+
+#btn-mode-burst.is-active {
+  background: var(--gold-bg);
+  color: var(--gold-ink);
+  border: 1px solid var(--gold-border);
+}
+
+#btn-mode-burst.is-active svg {
+  color: var(--gold);
+}
+
+.scanner-box.is-flash-ok {
+  box-shadow: 0 0 0 3px #28A76E, var(--shadow-md);
+}
+
+.scanner-box.is-flash-err {
+  box-shadow: 0 0 0 3px #D64545, var(--shadow-md);
+}
+
+.scanner-burst-hud {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 4;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: rgba(23, 65, 69, 0.92);
+  color: #FFFFFF;
+  font-size: 0.81rem;
+  font-weight: 700;
+  text-align: center;
+  backdrop-filter: blur(6px);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+.scanner-burst-hud.is-error {
+  background: rgba(163, 49, 49, 0.94);
+}
+
+.burst-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+
 

@@ -243,6 +243,42 @@ describe('PWA Store — Parsing QR, calcolo totali, coda offline e rimanenze ott
     assert.match(js, /async function runBackgroundStockRefresh\(\)/);
     assert.match(js, /TEAM_QR_TTL_SEC = 60/);
   });
+
+  it('Scansione Continua a Raffica -> Carrello: persiste impostazione, somma +1 a raffica fino al limite giacenza e collega HUD e barra rapida', async () => {
+    const store = createStore(createMemoryStorage());
+    assert.equal(store.getSettings().burstCartMode, false);
+    store.saveSettings({ burstCartMode: true });
+    assert.equal(store.getSettings().burstCartMode, true);
+
+    store.saveCatalogState({
+      products: [
+        { code: '3D-001', name: 'Bradipo', price: 3, produced: 9, sold: 7, remaining: 2, minStock: 4, stockStatus: 'Ristampare' },
+        { code: '3D-004', name: 'Squalo', price: 4, produced: 10, sold: 0, remaining: 10, minStock: 4, stockStatus: 'Disponibile' }
+      ]
+    });
+
+    // Sequenza raffica stile supermercato: Bradipo -> Squalo -> Bradipo -> 3° Bradipo (bloccato!)
+    store.addToCart({ code: '3D-001', qty: 1 });
+    store.addToCart({ code: '3D-004', qty: 1 });
+    store.addToCart({ code: '3D-001', qty: 1 });
+
+    const totals = computeCartTotals(store.getCart());
+    assert.equal(totals.itemsCount, 3);
+    assert.equal(totals.linesCount, 2);
+    assert.equal(totals.grandTotal, 10);
+    assert.equal(store.findProductByCode('3D-001').remaining, 0);
+    assert.throws(() => store.addToCart({ code: '3D-001', qty: 1 }), /esaurito/i);
+
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('docs/index.html', 'utf8');
+    const js = fs.readFileSync('docs/js/app.js', 'utf8');
+    assert.match(html, /id="scan-mode-bar"/);
+    assert.match(html, /id="btn-mode-burst"/);
+    assert.match(html, /id="scanner-burst-hud"/);
+    assert.match(html, /id="btn-burst-repeat"/);
+    assert.match(html, /id="btn-burst-checkout"/);
+    assert.match(js, /function handleBurstScanToCart\(rawCode\)/);
+  });
 });
 
 describe('PWA API Client — Sicurezza URL, CORS-safe POST e gestione errori', () => {

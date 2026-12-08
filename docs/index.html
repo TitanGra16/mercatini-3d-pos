@@ -122,6 +122,18 @@
           <button type="submit" class="btn btn-primary btn-sm">Salva mercatino sul foglio</button>
         </form>
 
+        <div id="scan-mode-bar" class="scan-mode-bar" role="group" aria-label="Modalità scansione QR">
+          <button id="btn-mode-single" type="button" class="scan-mode-btn is-active" data-scan-mode="single">
+            Scheda singola
+          </button>
+          <button id="btn-mode-burst" type="button" class="scan-mode-btn" data-scan-mode="burst">
+            <svg class="icon icon-xs" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/>
+            </svg>
+            <span>Raffica → Carrello</span>
+          </button>
+        </div>
+
         <button id="btn-toggle-scanner" type="button" class="btn btn-primary btn-hero btn-block">
           <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
@@ -139,11 +151,17 @@
         <div id="scanner-box" class="scanner-box is-collapsed">
           <div id="qr-reader"></div>
           <p id="scanner-placeholder" class="scanner-placeholder-text">Avvio fotocamera in corso...</p>
+          <div id="scanner-burst-hud" class="scanner-burst-hud hidden" role="status" aria-live="polite"></div>
         </div>
 
         <div id="scanner-controls" class="scanner-controls hidden">
           <button id="btn-torch" type="button" class="btn btn-secondary btn-sm hidden">Torcia</button>
           <button id="btn-stop-scanner" type="button" class="btn btn-secondary btn-sm">Chiudi fotocamera</button>
+        </div>
+
+        <div id="burst-quick-bar" class="burst-quick-bar hidden">
+          <button id="btn-burst-repeat" type="button" class="btn btn-secondary btn-sm hidden">+1 uguale</button>
+          <button id="btn-burst-checkout" type="button" class="btn btn-primary btn-sm btn-flex hidden">Vai al pagamento</button>
         </div>
 
         <p id="scanner-status-text" class="scanner-hint">Inquadra il cartellino QR oppure scegli un articolo dal catalogo</p>

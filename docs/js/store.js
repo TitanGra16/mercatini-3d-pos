@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   activeMarket: '',
   operatorName: '',
   autoRefreshEnabled: true,
+  burstCartMode: false,
   soundEnabled: true,
   vibrateEnabled: true
 };
@@ -256,6 +257,7 @@ export function createStore(storageBackend) {
     next.autoRefreshEnabled = next.autoRefreshEnabled !== undefined
       ? Boolean(next.autoRefreshEnabled)
       : true;
+    next.burstCartMode = Boolean(next.burstCartMode);
     next.soundEnabled = Boolean(next.soundEnabled);
     next.vibrateEnabled = Boolean(next.vibrateEnabled);
     writeJson(STORAGE_KEYS.SETTINGS, next);
