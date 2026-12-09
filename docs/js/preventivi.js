@@ -11,7 +11,7 @@ const FIELDS = [
   'business-name', 'business-tagline', 'business-phone', 'business-email', 'business-address',
   'quote-number', 'quote-date', 'quote-expiry', 'delivery-date',
   'client-name', 'client-phone', 'client-email', 'client-address', 'delivery-method',
-  'global-discount', 'shipping-fee', 'other-fees', 'tax-amount', 'deposit',
+  'global-discount', 'shipping-fee', 'other-fees', 'tax-amount',
   'payment-terms', 'quote-notes', 'quote-terms'
 ];
 const linesContainer = $('lines-editor');
@@ -214,9 +214,7 @@ function render() {
   const shipping = nonNegativeCents('shipping-fee');
   const other = nonNegativeCents('other-fees');
   const tax = nonNegativeCents('tax-amount');
-  const deposit = nonNegativeCents('deposit');
   const total = Math.max(0, subtotal - discount + shipping + other + tax);
-  const balance = Math.max(0, total - deposit);
   appendText('editor-total', currency(total));
   appendText('p-subtotal', currency(subtotal));
   appendText('p-total', currency(total));
@@ -226,8 +224,6 @@ function render() {
   setOptionalRow('p-shipping-wrap', 'p-shipping', shipping ? currency(shipping) : '');
   setOptionalRow('p-other-wrap', 'p-other', other ? currency(other) : '');
   setOptionalRow('p-tax-wrap', 'p-tax', tax ? currency(tax) : '');
-  setOptionalRow('p-deposit-wrap', 'p-deposit', deposit ? currency(deposit) : '');
-  setOptionalRow('p-balance-wrap', 'p-balance', deposit ? currency(balance) : '');
   for (const [row, target, key] of [
     ['p-notes-wrap','p-notes','quote-notes'],
     ['p-payment-wrap','p-payment','payment-terms'],
@@ -254,7 +250,6 @@ function validateQuote() {
   const subtotal = lines.reduce((acc, line) => acc + cents(line.salePrice) * (Number.isInteger(line.qty) ? line.qty : 0), 0);
   if (nonNegativeCents('global-discount') > subtotal) return 'Lo sconto supera il subtotale delle voci.';
   const total = subtotal - nonNegativeCents('global-discount') + nonNegativeCents('shipping-fee') + nonNegativeCents('other-fees') + nonNegativeCents('tax-amount');
-  if (nonNegativeCents('deposit') > total) return "L'acconto richiesto è superiore al totale preventivo.";
   return '';
 }
 /* Ricevuta da preventivo: conferma manuale del pagamento, nessuna nuova vendita POS. */
