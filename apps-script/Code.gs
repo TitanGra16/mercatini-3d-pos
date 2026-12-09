@@ -73,7 +73,7 @@ function doGet(e) {
         ok: true,
         action: 'ping',
         schema: CONFIG.API_SCHEMA,
-        txLedgerVersion: 1,
+        txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
@@ -82,7 +82,7 @@ function doGet(e) {
     return jsonResponse_({
       ok: true,
       schema: CONFIG.API_SCHEMA,
-      txLedgerVersion: 1,
+      txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
       timestamp: new Date().toISOString(),
       spreadsheetName: ss.getName(),
       products: readCatalog_(ss),
@@ -666,6 +666,16 @@ function findTotalRow_(sheet, startRow, label) {
  * dopo 400 vendite. N di Registro Vendite conserva la corrispondenza riga/ID.
  * Ogni POST è già serializzato da ScriptLock in doPost.
  */
+function isTxLedgerReady_(ss) {
+  const sales=ss.getSheetByName(CONFIG.SHEET_VENDITE);
+  const journal=ss.getSheetByName(CONFIG.SHEET_TX_LEDGER);
+  if(!sales || !journal)return false;
+  const header=String(sales.getRange(4,CONFIG.TX_ID_COLUMN).getValue()||'');
+  if(header!==CONFIG.TX_ID_HEADER)return false;
+  const titles=journal.getRange(1,1,1,5).getValues()[0].map(String);
+  return titles.join('|')===CONFIG.TX_LEDGER_HEADERS.join('|');
+}
+
 function loadTxLedger_(ss, salesSheet) {
   const journal = ss.getSheetByName(CONFIG.SHEET_TX_LEDGER);
   const header = String(salesSheet.getRange(4,CONFIG.TX_ID_COLUMN).getValue()||'');
