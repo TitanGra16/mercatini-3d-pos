@@ -139,11 +139,31 @@ function inventiaRegistroSempliceOnEdit(e) {
     if (start > end) return;
     var c0=rg.getColumn(), c1=rg.getLastColumn();
     if (c0 <= 3 && c1 >= 3) {
+      var n=end-start+1;
+      var ids=sh.getRange(start,14,n,1).getValues();
+      var posRows=[];
+      for (var x=0;x<n;x++) if (String(ids[x][0]||'').trim()) posRows.push(start+x);
+      if (posRows.length) {
+        // Il backend POS usa un journal append-only: cambiare il codice C
+        // senza una rettifica transazionale invaliderebbe gli annullamenti.
+        // Ripristina C direttamente dal journal, anche dopo un incolla multiplo.
+        var ledger=inventiaRvJournalByRow_(ss);
+        posRows.forEach(function(r){
+          if (!ledger[r] || ledger[r].id!==String(ids[r-start][0]).trim())
+            throw new Error('Journal POS non coerente alla riga '+r+
+              '. Non cambiare codice o ID; usa la Cassa e il backup.');
+          sh.getRange(r,3).setValue(ledger[r].code);
+        });
+        ss.toast('Codici POS protetti e ripristinati: '+posRows.join(', ')+
+          '. Per rettificare una vendita POS serve una correzione nel backend, non editare il journal.',
+          'Inventía · Registro',9);
+      }
       var items = inventiaRvCatalog_(ss);
-      var codes = sh.getRange(start,3,end-start+1,1).getValues();
+      var codes = sh.getRange(start,3,n,1).getValues();
       var invalid=[];
       for (var i=0;i<codes.length;i++) {
         var code=String(codes[i][0]||'').trim().toUpperCase();
+        if (posRows.indexOf(start+i)!==-1) continue;
         if (code && !items[code]) invalid.push({row:start+i,code:code});
       }
       if (invalid.length) {
@@ -163,6 +183,7 @@ function inventiaRegistroSempliceOnEdit(e) {
         return;
       }
       for (var k=0;k<codes.length;k++) {
+        if (posRows.indexOf(start+k)!==-1) continue;
         var c=String(codes[k][0]||'').trim().toUpperCase();
         inventiaRvCompletaRiga_(sh,start+k,c ? items[c] : null);
       }
@@ -175,6 +196,23 @@ function inventiaRegistroSempliceOnEdit(e) {
     console.error('Registro: '+String(err));
     ss.toast('Errore: '+err.message, 'Inventía',10);
   } finally {lock.releaseLock();}
+}
+
+/** Codice autorevole delle vendite POS attive, letto SENZA mai modificare
+ * il journal append-only `Transazioni POS [AUTO]`. */
+function inventiaRvJournalByRow_(ss) {
+  var sh=ss.getSheetByName('Transazioni POS [AUTO]');
+  if (!sh) throw new Error('Registro tecnico POS mancante.');
+  var n=sh.getLastRow(),byRow=Object.create(null);
+  if(n<2) return byRow;
+  sh.getRange(2,1,n-1,5).getValues().forEach(function(v){
+    if (String(v[2]||'').trim()!=='VENDITA') return;
+    var row=Number(v[3]),id=String(v[1]||'').trim(),
+        code=String(v[4]||'').trim().toUpperCase();
+    if (Number.isInteger(row) && row>=75 && id && /^ART-[0-9]{3,}$/.test(code))
+      byRow[row]={id:id,code:code};
+  });
+  return byRow;
 }
 
 /** Lo stesso aggiornamento può essere richiesto dal menu se C non è stato cambiato. */
@@ -334,6 +372,8 @@ function inventiaRvAllungaRiepiloghi_(ss,endRow) {
 function inventiaRegistroCongela() {
   var ss=SpreadsheetApp.getActiveSpreadsheet(),sh=inventiaRvCheck_(ss),ui=SpreadsheetApp.getUi();
   var frozen=inventiaRvFrozen_(ss),total=inventiaRvTotal_(sh);
+  if (PropertiesService.getDocumentProperties().getProperty(INVENTIA_RV.propEnabled)!==ss.getId())
+    throw new Error('Installa prima l’automazione: senza il trigger non si può proteggere lo storico.');
   var response=ui.prompt('Congela vendite revisionate',
     'Inserisci l’ULTIMA riga verificata (tra '+Math.max(frozen+1,5)+' e '+
     (total-1)+'). Le righe successive rimarranno modificabili.',
@@ -464,6 +504,12 @@ function inventiaRegistroRiapri() {
   sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function(p){
     if (String(p.getDescription()||'').indexOf(INVENTIA_RV.protectionPrefix)===0)
       p.remove();
+  });
+  // Altrimenti il vecchio snapshot numerico I/K impedirebbe al backend POS
+  // di annullare una sua vendita persino DOPO la riapertura.
+  var posIds=sh.getRange(5,14,frozen-4,1).getValues();
+  posIds.forEach(function(v,i){
+    if (String(v[0]||'').trim()) inventiaRvFormule_(sh,5+i);
   });
   PropertiesService.getDocumentProperties().deleteProperty(INVENTIA_RV.propFrozen);
   ui.alert('Righe 5:'+frozen+' riaperte. Prezzi e incassi restano valori fissi '+
