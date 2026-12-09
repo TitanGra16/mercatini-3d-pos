@@ -78,17 +78,18 @@ export function formatLabelPrice(value) {
   return n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 }
 
-/** QR vettoriale offline. Il testo letto dal lettore è esattamente ART-xxx. */
+/** QR vettoriale offline: riutilizzato anche per l'associazione dei telefoni. */
 export function buildQrSvg(text, qrFactory = globalThis.qrcode) {
   if (typeof qrFactory !== 'function') {
     throw new Error('Generatore QR non caricato: ricarica la pagina Etichette.');
   }
-  const code = String(text || '').trim().toUpperCase();
-  if (!REAL_CODE_PATTERN.test(code)) {
-    throw new Error('Codice QR articolo non valido: ' + code);
+  // Non convertire in maiuscolo né alterare JSON di pairing o altri payload QR.
+  const payload = String(text === null || text === undefined ? '' : text);
+  if (!payload || payload.length > 2048) {
+    throw new Error('Contenuto QR vuoto o troppo lungo.');
   }
   const qr = qrFactory(0, 'M');
-  qr.addData(code);
+  qr.addData(payload);
   qr.make();
   const count = qr.getModuleCount();
   const margin = 4;
@@ -97,7 +98,9 @@ export function buildQrSvg(text, qrFactory = globalThis.qrcode) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${total} ${total}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `QR ${code}`);
+  // Non esporre in aria-label il PIN contenuto nei QR di pairing team.
+  svg.setAttribute('aria-label', REAL_CODE_PATTERN.test(payload)
+    ? 'QR articolo ' + payload : 'Codice QR di associazione');
   svg.setAttribute('shape-rendering', 'crispEdges');
 
   const bg = document.createElementNS(SVG_NS, 'rect');
