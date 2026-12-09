@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS = {
   activeMarket: '',
   operatorName: '',
   autoRefreshEnabled: true,
-  burstCartMode: false,
+  burstCartMode: true, // Compatibilità: la Cassa usa sempre scontrino unico.
   soundEnabled: true,
   vibrateEnabled: true
 };
