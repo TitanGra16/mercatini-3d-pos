@@ -171,7 +171,7 @@
       <div id="active-sale-card" class="card sale-card hidden" aria-live="polite">
         <div class="sale-top-bar">
           <div class="sale-badges">
-            <span id="sale-code" class="code-badge">3D-001</span>
+            <span id="sale-code" class="code-badge">ART-001</span>
             <span id="sale-stock-pill" class="stock-pill neutral">Da inserire</span>
           </div>
           <button id="btn-cancel-selection" type="button" class="close-card-btn" aria-label="Chiudi scheda prodotto">
@@ -194,6 +194,10 @@
               <span id="sale-qty" class="stepper-val">1</span>
               <button id="btn-qty-plus" type="button" class="stepper-btn" aria-label="Aumenta quantità">+</button>
             </div>
+          </div>
+          <div class="control-group">
+            <label for="sale-price" class="control-label">Prezzo unitario (€)</label>
+            <input id="sale-price" type="number" class="text-field discount-input" min="0" max="10000" step="0.01" placeholder="Inserisci il prezzo" inputmode="decimal">
           </div>
           <div class="control-group">
             <label for="sale-discount" class="control-label">Sconto (€)</label>
@@ -303,7 +307,7 @@
             <path d="m21 21-4.3-4.3"/>
           </svg>
           <label for="search-input" class="sr-only">Cerca per codice o nome</label>
-          <input id="search-input" type="search" class="text-field has-leading-icon" placeholder="Cerca codice (3D-001), nome o variante..." autocomplete="off">
+          <input id="search-input" type="search" class="text-field has-leading-icon" placeholder="Cerca codice (ART-001), nome o variante..." autocomplete="off">
         </div>
 
         <div id="category-strip" class="category-strip" role="tablist" aria-label="Filtra per categoria"></div>
@@ -441,9 +445,10 @@
         </div>
         <div class="form-stack">
           <p class="field-hint">
-            Allinea in 1 clic il foglio Google ai 31 articoli portati ai mercatini (pesi, costi extra, prezzi e colonna U &ldquo;Mercatino: Sì/No&rdquo;) lasciando intatte le quantità prodotte e le formule.
+            I prodotti e i prezzi si aggiornano dal <strong>Catalogo</strong> del foglio Google; la disponibilità arriva dal <strong>Magazzino</strong>.
+            Per aggiungere o disattivare un articolo, modifica il foglio e premi <strong>Aggiorna catalogo</strong>.
+            L'operazione legacy di allineamento automatico è stata rimossa per proteggere i prodotti.
           </p>
-          <button id="btn-sync-market-catalog" type="button" class="btn btn-secondary">Allinea Foglio ai 31 Articoli Mercatino</button>
         </div>
       </div>
     </section>
