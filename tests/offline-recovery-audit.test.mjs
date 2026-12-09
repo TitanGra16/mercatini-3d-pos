@@ -192,7 +192,7 @@ describe('Audit release v16 — persistenza e recupero della coda offline',()=>{
     const sw=fs.readFileSync('docs/sw.js','utf8');
     assert.match(sw,/\.\/js\/offline-vault\.js/);
     assert.match(sw,/url\.origin !== self\.location\.origin/);
-    assert.match(sw,/mercatini-3d-pos-v16-offline-safe/);
+    assert.match(sw,/mercatini-3d-pos-v17-offline-audit/);
   });
 
   it('la Cassa conserva incassi pendenti e mostra un avviso chiaro',()=>{
