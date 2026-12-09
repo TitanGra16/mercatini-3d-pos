@@ -1,0 +1,27 @@
+name: Browser E2E (Demo offline)
+
+on:
+  pull_request:
+    branches: [Main, main]
+
+permissions:
+  contents: read
+
+jobs:
+  browser-smoke:
+    name: Chromium touch/offline PWA smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright (test only)
+        run: npm install --no-save --no-audit --no-fund playwright@1.56.1
+      - name: Install headless Chromium
+        run: npx playwright install chromium --with-deps
+      - name: Execute offline/mobile browser smoke
+        run: node tests/browser-smoke.mjs
