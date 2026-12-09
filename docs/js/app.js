@@ -36,6 +36,7 @@ const uiState = {
   searchQuery: '',
   isSyncing: false,
   isRecording: false,
+  undoInFlightTxId: null,
   rejectedQueueHold: false,
   isBackgroundRefreshing: false,
   lastCatalogCheckAt: 0,
@@ -461,13 +462,7 @@ function renderCatalog() {
           'catalog-item' +
           (uiState.selectedCode === product.code ? ' is-selected' : '') +
           (isExhausted ? ' is-exhausted' : ''),
-        onClick: () => {
-          if (isBurstCartMode()) {
-            handleBurstScanToCart(product.code);
-          } else {
-            selectProduct(product.code);
-          }
-        }
+        onClick: () => handleBurstScanToCart(product.code)
       },
       el(
         'div',
@@ -494,32 +489,9 @@ function renderCatalog() {
   }
 }
 
-function isBurstCartMode() {
-  return Boolean(store.getSettings().burstCartMode);
-}
-
-function setBurstCartMode(enabled) {
-  const burst = Boolean(enabled);
-  store.saveSettings({ burstCartMode: burst });
-  if (burst && uiState.selectedCode) {
-    uiState.selectedCode = null;
-    renderActiveSaleCard();
-    renderCatalog();
-  }
-  renderScanModeUi();
-  showToast(
-    burst
-      ? 'Scansione rapida attiva: ogni lettura aggiunge 1 pezzo allo scontrino.'
-      : 'Selezione articolo attiva: scegli quantità e prezzo, poi aggiungi allo scontrino.'
-  );
-}
-
 function renderScanModeUi() {
-  const burst = isBurstCartMode();
-  const singleBtn = $('btn-mode-single');
-  const burstBtn = $('btn-mode-burst');
-  if (singleBtn) singleBtn.classList.toggle('is-active', !burst);
-  if (burstBtn) burstBtn.classList.toggle('is-active', burst);
+  // Un solo percorso per tutti gli articoli: scansione/tocco = +1 nello scontrino.
+  const burst = true;
 
   const cameraRunning = Boolean(
     uiState.scannerController &&
@@ -529,14 +501,12 @@ function renderScanModeUi() {
 
   const btnLabel = $('scanner-btn-label');
   if (btnLabel && !cameraRunning) {
-    btnLabel.textContent = burst ? 'Scansiona più articoli (+1)' : 'Scansiona QR';
+    btnLabel.textContent = 'Scansiona QR e aggiungi +1';
   }
 
   const hint = $('scanner-status-text');
   if (hint && !cameraRunning) {
-    hint.textContent = burst
-      ? 'Modalità Raffica: ogni QR inquadrato (o articolo toccato) aggiunge subito +1 al carrello'
-      : 'Inquadra il cartellino QR oppure scegli un articolo dal catalogo';
+    hint.textContent = 'Ogni QR letto o prodotto toccato aggiunge 1 pezzo allo scontrino.';
   }
 
   const quickBar = $('burst-quick-bar');
@@ -1957,9 +1927,6 @@ function bindEvents() {
     const code = sampleCodes[uiState.demoScanIndex % sampleCodes.length];
     uiState.demoScanIndex++;
     onQrCodeDetected(code);
-    if (!isBurstCartMode()) {
-      showToast(`Scansione QR simulata: ${code}`);
-    }
   });
   $('btn-refresh-catalog').addEventListener('click', () => refreshBootstrap({ showFeedback: true }));
   $('btn-sync-header').addEventListener('click', () => syncPendingSales());
@@ -1974,14 +1941,6 @@ function bindEvents() {
     if (file) void importPendingSalesFile(file);
   });
 
-  const btnModeSingle = $('btn-mode-single');
-  if (btnModeSingle) {
-    btnModeSingle.addEventListener('click', () => setBurstCartMode(false));
-  }
-  const btnModeBurst = $('btn-mode-burst');
-  if (btnModeBurst) {
-    btnModeBurst.addEventListener('click', () => setBurstCartMode(true));
-  }
   const btnBurstRepeat = $('btn-burst-repeat');
   if (btnBurstRepeat) {
     btnBurstRepeat.addEventListener('click', () => {
@@ -2128,7 +2087,6 @@ function bindEvents() {
   });
 
   $('btn-add-to-cart').addEventListener('click', () => handleAddToCart());
-  $('btn-single-checkout').addEventListener('click', () => openCheckoutDialog('single'));
   $('btn-cart-checkout').addEventListener('click', () => openCheckoutDialog('cart'));
   $('btn-close-checkout').addEventListener('click', closeCheckoutDialog);
   $('btn-back-checkout').addEventListener('click', closeCheckoutDialog);
@@ -2293,11 +2251,7 @@ export function registerScannerController(controller) {
 }
 
 export function onQrCodeDetected(rawText) {
-  if (isBurstCartMode()) {
-    handleBurstScanToCart(rawText);
-  } else {
-    selectProduct(rawText);
-  }
+  handleBurstScanToCart(rawText);
 }
 
 export async function onTeamPairingDetected(pairing) {
