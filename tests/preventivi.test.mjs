@@ -65,7 +65,7 @@ try {
 
   // L'output PDF nasconde tutti i campi interni, mantenendo la stampa A4.
   await page.emulateMedia({media:'print'});
-  assert.equal(await page.locator('#quote-form').evaluate(el => getComputedStyle(el).display), 'none');
+  assert.equal(await page.locator('.editor').evaluate(el => getComputedStyle(el).display), 'none');
   assert.notEqual(await page.locator('#quote-preview').evaluate(el => getComputedStyle(el).display), 'none');
   await page.emulateMedia({media:'screen'});
 
