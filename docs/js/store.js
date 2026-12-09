@@ -324,6 +324,10 @@ export function createStore(storageBackend) {
 
     const qty = Math.max(1, Math.min(999, Math.round(Number(saleInput.qty) || 1)));
     const existing = findProductByCode(code);
+    if (!existing) throw new Error('Articolo non trovato nel catalogo aggiornato.');
+    if (existing.remaining === null || existing.remaining === undefined) {
+      throw new Error('Conta prima la scorta reale di ' + code + ' nel Magazzino.');
+    }
     if (existing && existing.remaining !== null && existing.remaining !== undefined) {
       const avail = getMaxPurchasableQty(existing);
       if (avail <= 0) {
@@ -423,6 +427,10 @@ export function createStore(storageBackend) {
 
     // Verifica giacenza residua (già al netto di coda offline E articoli già nel carrello)
     const existing = findProductByCode(code);
+    if (!existing) throw new Error('Articolo non presente nel Catalogo aggiornato.');
+    if (existing.remaining === null || existing.remaining === undefined) {
+      throw new Error('Conta prima i pezzi disponibili di ' + code + ' nel Magazzino.');
+    }
     if (existing && existing.remaining !== null && existing.remaining !== undefined) {
       const avail = getMaxPurchasableQty(existing);
       if (avail <= 0) {
@@ -546,6 +554,9 @@ export function createStore(storageBackend) {
     }
     for (const [code, totalReq] of requestedByCode.entries()) {
       const prod = stockMap.get(code);
+      if (!prod || prod.remaining === null || prod.remaining === undefined) {
+        throw new Error('Magazzino da contare per ' + code + '.');
+      }
       if (prod && prod.remaining !== null && prod.remaining !== undefined) {
         const avail = getMaxPurchasableQty(prod);
         if (avail <= 0) {
