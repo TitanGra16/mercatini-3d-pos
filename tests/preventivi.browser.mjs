@@ -24,6 +24,7 @@ const context = await browser.newContext({viewport:{width:390,height:844},isMobi
   hasTouch:true,acceptDownloads:true});
 const page = await context.newPage();
 const exceptions = [], externalRequests = [];
+const normalizeSpace = (s) => s.replace(/[\u00a0\u202f]/g, ' ');
 page.on('pageerror', err => exceptions.push(err.message));
 page.on('request', req => {
   if (!req.url().startsWith(base) && !req.url().startsWith('data:')) externalRequests.push(req.url());
@@ -31,7 +32,7 @@ page.on('request', req => {
 try {
   await page.goto(base + '/preventivi.html', {waitUntil:'networkidle'});
   assert.equal(await page.locator('#p-business-name').innerText(), 'Inventía');
-  assert.equal(await page.locator('#p-total').innerText(), '0,00 €');
+  assert.equal(normalizeSpace(await page.locator('#p-total').innerText()), '0,00 €');
 
   // Nessuna stampa con dati incompleti.
   await page.evaluate(() => { window.__printCalls = 0; window.print = () => { window.__printCalls++; }; });
@@ -53,12 +54,12 @@ try {
   await extra.locator('[data-key="salePrice"]').fill('3');
   await page.locator('#shipping-fee').fill('4');
   await page.locator('#global-discount').fill('2');
-  assert.equal(await page.locator('#p-subtotal').innerText(), '23,00 €');
-  assert.equal(await page.locator('#p-total').innerText(), '25,00 €');
+  assert.equal(normalizeSpace(await page.locator('#p-subtotal').innerText()), '23,00 €');
+  assert.equal(normalizeSpace(await page.locator('#p-total').innerText()), '25,00 €');
   assert.match(await page.locator('#p-lines').innerText(), /Pacchetto regalo/);
-  assert.equal(await page.locator('#internal-cost').innerText(), '9,00 €');
-  assert.equal(await page.locator('#internal-margin').innerText(), '12,00 €');
-  assert.doesNotMatch(await page.locator('#quote-preview').innerText(), /Costo interno|Margine stimato|9,00 €/);
+  assert.equal(normalizeSpace(await page.locator('#internal-cost').innerText()), '9,00 €');
+  assert.equal(normalizeSpace(await page.locator('#internal-margin').innerText()), '12,00 €');
+  assert.doesNotMatch(normalizeSpace(await page.locator('#quote-preview').innerText()), /Costo interno|Margine stimato|9,00 €/);
 
   await page.locator('#print-quote').click();
   assert.equal(await page.evaluate(() => window.__printCalls), 1);
@@ -85,7 +86,7 @@ try {
     name:'bozza.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(draft))
   });
   assert.equal(await page.locator('#client-name').inputValue(), 'Cliente di prova');
-  assert.equal(await page.locator('#p-total').innerText(), '25,00 €');
+  assert.equal(normalizeSpace(await page.locator('#p-total').innerText()), '25,00 €');
   assert.equal(exceptions.length, 0, 'Errori JavaScript: ' + exceptions.join('; '));
   assert.deepEqual(externalRequests, [], 'Sono partite richieste esterne');
   console.log('Preventivi: stampa, totali, privacy e salvataggio bozza OK.');
