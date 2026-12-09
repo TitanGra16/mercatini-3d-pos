@@ -15,6 +15,7 @@ import { createApiClient, isValidAppsScriptUrl } from './api.js';
 import { DEMO_DATASET } from './demo-data.js';
 import { buildQrSvg } from './labels.js';
 import { saveQueueBackup, readQueueBackup } from './offline-vault.js';
+import { buildReceipt, saveReceipt, readReceipts, receiptStatus, confirmReceiptLines, voidReceiptLines, clearDemoReceipts } from './receipts.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
 const DEMO_BACKUP_KEY = 'm3d_pos_demo_previous_state_v1';
@@ -94,6 +95,53 @@ function formatEur(val) {
 function formatDateIt(isoDate) {
   const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : String(isoDate || '');
+}
+
+/* Ricevute locali di cortesia: si creano solo DOPO che la vendita è stata incassata.
+ * Lo storico delle ricevute non è sincronizzato tra telefoni, non contiene dati cliente
+ * e non è un sostituto del Registro Vendite / della documentazione fiscale.
+ */
+function receiptHref(id) {
+  return './ricevuta.html?id=' + encodeURIComponent(id);
+}
+
+function renderLastReceiptAction() {
+  const panel = $('last-receipt-card');
+  if (!panel) return;
+  const receipt = readReceipts(localStorage).find(item =>
+    item.demo === uiState.demoMode && !['annullata', 'non_verificabile'].includes(receiptStatus(item))
+  );
+  panel.classList.toggle('hidden', !receipt);
+  if (!receipt) return;
+  $('last-receipt-link').href = receiptHref(receipt.id);
+  $('last-receipt-title').textContent = receipt.reference + ' · ' + formatEur(receipt.totalCents / 100);
+  const state = receiptStatus(receipt);
+  $('last-receipt-subtitle').textContent = state === 'in_attesa' || state === 'demo_offline'
+    ? 'Incasso salvato sul telefono · in attesa di sincronizzazione.'
+    : (receipt.demo ? 'Simulazione DEMO' : 'Vendita registrata nel gestionale.');
+}
+
+function rememberReceipt(entries, { cashReceived = null } = {}) {
+  try {
+    const snapshot = buildReceipt(entries, { demo: uiState.demoMode, cashReceived });
+    saveReceipt(localStorage, snapshot);
+    renderLastReceiptAction();
+    return true;
+  } catch (error) {
+    // L'errore di stampa non può mai ripetere una vendita già incassata.
+    showToast('Vendita incassata, ma copia per la ricevuta non salvata: ' +
+      (error.message || 'archivio locale non disponibile'), 'error');
+    return false;
+  }
+}
+
+function updateReceiptRecords(action, txIds) {
+  try {
+    action(localStorage, txIds);
+    renderLastReceiptAction();
+  } catch (_) {
+    showToast('Ricevuta locale non aggiornata: verifica la vendita prima di ristampare.', 'error');
+  }
 }
 
 let toastTimer = null;
