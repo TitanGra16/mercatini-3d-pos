@@ -126,6 +126,6 @@ describe('Inventía — Etichette POS v2',()=>{
     assert.match(js,/api\.fetchBootstrap\(settings\.apiUrl, settings\.pin\)/);
     assert.doesNotMatch(js,/api\.recordSales|api\.postAction|api\.syncMarketCatalog/);
     const sw=fs.readFileSync('docs/sw.js','utf8');
-    assert.match(sw,/mercatini-3d-pos-v14-checkout-simple/);
+    assert.match(sw,/mercatini-3d-pos-v15-tx-ledger/);
   });
 });
