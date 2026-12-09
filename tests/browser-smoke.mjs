@@ -33,6 +33,40 @@ const queue=()=>page.evaluate(()=>{
   catch {return null;}
 });
 try {
+  // Misura gli spostamenti visivi della pagina PRIMA della configurazione:
+  // è il caso Lighthouse che precedentemente mostrava CLS 0,186.
+  const auditPage = await context.newPage();
+  await auditPage.addInitScript(() => {
+    window.__inventiaLayoutShifts = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!entry.hadRecentInput) window.__inventiaLayoutShifts.push(entry.value);
+      }
+    }).observe({type:'layout-shift',buffered:true});
+  });
+  await auditPage.goto(base+'/',{waitUntil:'networkidle'});
+  await auditPage.waitForTimeout(350);
+  const audit = await auditPage.evaluate(() => ({
+    cls: (window.__inventiaLayoutShifts||[]).reduce((a,b)=>a+b,0),
+    booting: document.querySelector('.app-shell')?.classList.contains('is-booting'),
+    bannerVisible: getComputedStyle(document.querySelector('#setup-banner')).display!=='none',
+    ariaRole: document.querySelector('#category-strip')?.getAttribute('role'),
+    pressed: [...document.querySelectorAll('#category-strip button')].map(e=>e.getAttribute('aria-pressed')),
+    resources: performance.getEntriesByType('resource').map(e=>e.name)
+  }));
+  assert.ok(audit.cls <= 0.1,'CLS iniziale troppo alto: '+JSON.stringify(audit));
+  assert.equal(audit.booting,false);
+  assert.equal(audit.bannerVisible,true);
+  assert.equal(audit.ariaRole,'group');
+  assert.ok(audit.pressed.length>=1);
+  assert.ok(audit.pressed.every(x=>x==='true'||x==='false'));
+  assert.ok(!audit.resources.some(x=>x.endsWith('/vendor/html5-qrcode.min.js')),
+    'Libreria camera non necessaria al primo caricamento');
+  assert.ok(!audit.resources.some(x=>x.endsWith('/vendor/qrcode.js')),
+    'Generatore QR non necessario al primo caricamento');
+  console.log('PASS: CLS iniziale '+audit.cls.toFixed(3)+' · filtri ARIA corretti · vendor QR differiti');
+  await auditPage.close();
+
   await page.goto(base+'/?demo=1',{waitUntil:'networkidle'});
   await page.locator('#catalog-list .catalog-item').first().waitFor({state:'visible'});
   assert.equal(await page.locator('#demo-banner').isVisible(),true,'Demo inizializzata');
@@ -64,6 +98,27 @@ try {
   console.log('PASS: service worker installato e controllante');
 
   await context.setOffline(true);
+  // Le librerie QR non si scaricano al caricamento, ma DEVONO funzionare
+  // anche senza rete dopo il primo precache della PWA.
+  await page.locator('button[data-view="settings"]').click();
+  await page.locator('#input-api-url').fill('https://script.google.com/macros/s/FAKE_QR_TEST/exec');
+  await page.locator('#input-api-pin').fill('000000');
+  await page.locator('#btn-show-team-qr').click();
+  await page.locator('#team-qr-drawer').waitFor({state:'visible',timeout:15000});
+  assert.equal(await page.evaluate(()=>typeof window.qrcode),'function');
+  assert.ok(await page.locator('#team-qr-svg-wrap svg').count()>0);
+  await page.locator('#btn-hide-team-qr').click();
+  await page.locator('button[data-view="pos"]').click();
+  await page.locator('#btn-toggle-scanner').click();
+  await page.waitForFunction(()=>typeof window.Html5Qrcode==='function',
+    null,{timeout:15000});
+  await page.waitForFunction(()=>!document.getElementById('btn-toggle-scanner').disabled,
+    null,{timeout:15000});
+  if (await page.locator('#scanner-controls').isVisible()) {
+    await page.locator('#btn-stop-scanner').click();
+  }
+  console.log('PASS: librerie per pairing e scanner QR disponibili dalla cache anche offline');
+
   await page.locator('#catalog-list .catalog-item').first().click();
   await page.locator('#btn-demo-scan').click(); // QR simulato: aggiunge un altro pezzo subito.
   assert.equal(await page.locator('#cart-count-pill').textContent(),'2 pezzi');
@@ -117,7 +172,7 @@ try {
   assert.equal((await queue()).length,0);
   assert.deepEqual(pageErrors,[]);
   console.log('PASS: conferma sincronizzazione Demo, coda azzerata solo dopo registrazione');
-  console.log('BROWSER E2E: 9 CONTROLLI SUPERATI');
+  console.log('BROWSER E2E: 11 CONTROLLI SUPERATI');
 } finally {
   await browser.close();
   await new Promise(resolve=>server.close(resolve));

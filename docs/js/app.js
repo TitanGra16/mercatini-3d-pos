@@ -411,6 +411,7 @@ function renderCatalog() {
       el('button', {
         type: 'button',
         className: 'chip' + (uiState.selectedCategory === cat ? ' is-active' : ''),
+        'aria-pressed': uiState.selectedCategory === cat ? 'true' : 'false',
         text: cat,
         onClick: () => {
           uiState.selectedCategory = cat;
@@ -1678,7 +1679,29 @@ function hideTeamQr() {
   if (drawer) drawer.classList.add('hidden');
 }
 
-function showTeamQr() {
+let teamQrLibraryPromise = null;
+
+async function loadTeamQrLibrary() {
+  if (typeof globalThis.qrcode === 'function') return;
+  if (!teamQrLibraryPromise) {
+    teamQrLibraryPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = './vendor/qrcode.js';
+      script.async = true;
+      script.onload = () => typeof globalThis.qrcode === 'function'
+        ? resolve()
+        : reject(new Error('Generatore QR non disponibile'));
+      script.onerror = () => reject(new Error('Impossibile caricare il generatore QR'));
+      document.head.appendChild(script);
+    }).catch((err) => {
+      teamQrLibraryPromise = null; // Permette un nuovo tentativo dopo un errore temporaneo.
+      throw err;
+    });
+  }
+  return teamQrLibraryPromise;
+}
+
+async function showTeamQr() {
   const settings = store.getSettings();
   const apiUrl = ($('input-api-url') && $('input-api-url').value.trim()) || settings.apiUrl;
   const pin = ($('input-api-pin') && $('input-api-pin').value.trim()) || settings.pin;
@@ -1701,6 +1724,14 @@ function showTeamQr() {
     return;
   }
 
+  // Il generatore (13 KiB) si scarica solo se l'operatore sceglie
+  // di mostrare il QR per collegare un collega. È già in cache offline PWA.
+  try {
+    await loadTeamQrLibrary();
+  } catch (err) {
+    showToast('Generatore QR non disponibile: riprova dopo il caricamento.', 'error');
+    return;
+  }
   hideTeamQr();
   const wrap = $('team-qr-svg-wrap');
   const drawer = $('team-qr-drawer');
@@ -2385,4 +2416,10 @@ function init() {
   }
 }
 
-init();
+try {
+  init();
+} finally {
+  // La sezione POS non viene resa visibile finché non è noto se mostrare
+  // il banner di setup/demo: evita spostamenti di layout durante l'avvio.
+  document.querySelector('.app-shell')?.classList.remove('is-booting');
+}
