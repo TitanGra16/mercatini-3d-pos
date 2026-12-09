@@ -308,7 +308,11 @@ export function createStore(storageBackend) {
 
   function getPendingQueue() {
     const raw = readJson(STORAGE_KEYS.QUEUE, []);
-    return Array.isArray(raw) ? raw : [];
+    // Le vendite già in coda prima di v16 erano state incassate: non lasciarle
+    // rifiutare per una giacenza ormai diversa quando tornano online.
+    return Array.isArray(raw) ? raw.map(item=>({
+      ...item,paidLocally: item.paidLocally !== false
+    })) : [];
   }
 
   function savePendingQueue(queue) {
