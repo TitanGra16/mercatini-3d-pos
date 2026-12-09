@@ -48,6 +48,13 @@ try {
   await first.locator('[data-key="internalCost"]').fill('4');
   await first.locator('[data-key="salePrice"]').fill('10');
   await page.locator('#add-extra').scrollIntoViewIfNeeded();
+  const clickDebug = await page.locator('#add-extra').evaluate((el) => {
+    const rect = el.getBoundingClientRect(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
+    const target = document.elementFromPoint(x,y);
+    return {rect:{x:rect.x,y:rect.y,w:rect.width,h:rect.height},scrollY:window.scrollY,
+      viewport:window.innerHeight,hit:target?.id || target?.className || target?.tagName};
+  });
+  console.log('PREVENTIVO-CLICK-DIAG', JSON.stringify(clickDebug));
   await page.locator('#add-extra').click();
   const extra = page.locator('#lines-editor tr').last();
   await extra.locator('[data-key="name"]').fill('Pacchetto regalo');
