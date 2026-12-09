@@ -23,6 +23,10 @@ const CONFIG = {
   CATALOGO_MARKET_COL: 21, // Colonna U: "Mercatino" ("Sì" / "No")
 
   SHEET_VENDITE: 'Registro Vendite',
+  SHEET_TX_LEDGER: 'Transazioni POS [AUTO]',
+  TX_ID_COLUMN: 14, // Registro Vendite!N: ID persistente della riga
+  TX_ID_HEADER: 'ID transazione [AUTO]',
+  TX_LEDGER_HEADERS: ['Data operazione', 'ID transazione', 'Evento', 'Riga vendita', 'Codice articolo'],
   VENDITE_START_ROW: 5,   // Lettura dello storico
   VENDITE_WRITE_START_ROW: 75, // Prima riga riservata alle NUOVE vendite
   VENDITE_TOTAL_LABEL: 'TOTALI',
@@ -69,6 +73,7 @@ function doGet(e) {
         ok: true,
         action: 'ping',
         schema: CONFIG.API_SCHEMA,
+        txLedgerVersion: 1,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
@@ -77,6 +82,7 @@ function doGet(e) {
     return jsonResponse_({
       ok: true,
       schema: CONFIG.API_SCHEMA,
+      txLedgerVersion: 1,
       timestamp: new Date().toISOString(),
       spreadsheetName: ss.getName(),
       products: readCatalog_(ss),
@@ -312,8 +318,8 @@ function readRecentSales_(ss, limit) {
   }
 
   const numRows = lastDataRow - CONFIG.VENDITE_START_ROW + 1;
-  // Colonne A (1) .. M (13)
-  const values = sheet.getRange(CONFIG.VENDITE_START_ROW, 1, numRows, 13).getValues();
+  // Colonne A (1) .. N (14). La N contiene l'ID duraturo della vendita.
+  const values = sheet.getRange(CONFIG.VENDITE_START_ROW, 1, numRows, 14).getValues();
   const sales = [];
 
   for (let i = values.length - 1; i >= 0 && sales.length < limit; i--) {
@@ -333,7 +339,8 @@ function readRecentSales_(ss, limit) {
       discount: toNumber_(row[7], 0),
       total: toNumber_(row[8], 0),
       payment: String(row[11] || '').trim(),
-      note: String(row[12] || '').trim()
+      note: String(row[12] || '').trim(),
+      txId: sanitizeTxId_(row[13]) || null
     });
   }
 
@@ -348,6 +355,7 @@ function recordSales_(ss, salesList) {
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
   const validPayments = readPaymentMethods_(ss);
   const processedSet = loadProcessedTxIds_();
+  const txLog = loadTxLedger_(ss, sheet);
 
   const catalogItems = readCatalog_(ss, { includeInactive: true });
   const stockByCode = new Map();
@@ -373,12 +381,28 @@ function recordSales_(ss, salesList) {
   const errors = [];
 
   // Trova tutte le righe libere correnti in colonna C tra VENDITE_START_ROW e totalRow - 1
-  let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
+  let freeRows = findSafeSalesRows_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
 
   for (let i = 0; i < salesList.length; i++) {
     const item = salesList[i] && typeof salesList[i] === 'object' ? salesList[i] : {};
     const txId = sanitizeTxId_(item.txId);
     const code = sanitizeCode_(item.code);
+
+    if (!txId) {
+      errors.push({index:i,code,codeError:'TX_ID_REQUIRED',
+        error:'ID transazione mancante o non valido: aggiorna la Cassa e riprova.'});
+      continue;
+    }
+    const previous = txLog.used.get(txId);
+    if (previous || processedSet.has(txId)) {
+      if (previous && previous.code && previous.code !== code) {
+        errors.push({index:i,txId,code,codeError:'TX_ID_CONFLICT',
+          error:'ID transazione già usato per un altro articolo. Non ripetere la vendita.'});
+      } else {
+        skippedDuplicates.push({txId,code});
+      }
+      continue;
+    }
 
     if (!code) {
       errors.push({ index: i, txId: txId, error: 'Codice articolo mancante o non valido.' });
@@ -394,11 +418,6 @@ function recordSales_(ss, salesList) {
     const discount = parseBoundedCurrency_(item.discount, 0, 0, CONFIG.MAX_DISCOUNT);
     if (discount === null) {
       errors.push({ index: i, txId: txId, code: code, error: 'Sconto non valido (0..' + CONFIG.MAX_DISCOUNT + ').' });
-      continue;
-    }
-
-    if (txId && processedSet.has(txId)) {
-      skippedDuplicates.push({ txId: txId, code: code });
       continue;
     }
 
@@ -459,7 +478,7 @@ function recordSales_(ss, salesList) {
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
     if (freeRows.length === 0) {
       totalRow = expandSalesRows_(sheet, totalRow, CONFIG.EXPAND_ROWS_CHUNK);
-      freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
+      freeRows = findSafeSalesRows_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
       if (freeRows.length === 0) {
         throw new Error('Impossibile trovare o creare righe libere in "' + CONFIG.SHEET_VENDITE + '".');
       }
@@ -471,18 +490,22 @@ function recordSales_(ss, salesList) {
     const payment = normalizePayment_(item.payment, validPayments);
     const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
 
-    // Snapshot: prezzo/categoria/nome/costo rimangono quelli della vendita,
-    // anche se in futuro il Catalogo cambia. I e K restano formule di riga.
+    // Scrittura coerente A:N in UN SOLO setValues, mantenendo le formule I e K.
+    // N conserva l'ID per verificare l'annullamento e recuperare POST interrotti.
     const unitCost = stockInfo.unitCost === null ? 0 : stockInfo.unitCost;
-    sheet.getRange(targetRow, 1, 1, 8).setValues([[
-      saleDate, market, code, stockInfo.name, stockInfo.category, qty, price, discount
-    ]]);
-    sheet.getRange(targetRow, 10).setValue(roundCurrency_(qty * unitCost));
-    sheet.getRange(targetRow, 12, 1, 2).setValues([[payment, note]]);
-
-    if (txId) {
-      processedSet.add(txId);
+    const formulas = sheet.getRange(targetRow, 9, 1, 3).getFormulas()[0];
+    if (!formulas[0] || !formulas[2]) {
+      throw new Error('Formule I/K mancanti alla riga '+targetRow+
+        ': nessuna vendita scritta. Ripristina prima le formule.');
     }
+    sheet.getRange(targetRow, 1, 1, CONFIG.TX_ID_COLUMN).setValues([[
+      saleDate, market, code, stockInfo.name, stockInfo.category, qty, price, discount,
+      formulas[0], roundCurrency_(qty * unitCost), formulas[2], payment, note, txId
+    ]]);
+    SpreadsheetApp.flush(); // N rende riconoscibile la vendita anche se la risposta si perde.
+    txLog.sheet.appendRow([new Date(), txId, 'VENDITA', targetRow, code]);
+    txLog.used.set(txId, {row:targetRow,code});
+    processedSet.add(txId);
 
     inserted.push({
       row: targetRow,
@@ -512,6 +535,9 @@ function undoSale_(ss, payload) {
   const expectedCode = sanitizeCode_(payload.code);
   const txId = sanitizeTxId_(payload.txId);
 
+  if (!txId) {
+    throw new Error('Annullamento protetto: ID transazione obbligatorio. Le vecchie righe senza ID vanno verificate manualmente.');
+  }
   if (!rowNum || !expectedCode) {
     throw new Error('Parametri "row" e "code" obbligatori e validi per annullare una vendita.');
   }
@@ -523,26 +549,35 @@ function undoSale_(ss, payload) {
     throw new Error('Numero di riga fuori intervallo: ' + rowNum);
   }
 
+  const txLog = loadTxLedger_(ss, sheet);
   const currentCode = String(sheet.getRange(rowNum, 3).getValue() || '').trim().toUpperCase();
+  const storedTxId = sanitizeTxId_(sheet.getRange(rowNum,CONFIG.TX_ID_COLUMN).getValue());
+  if (!storedTxId || storedTxId !== txId) {
+    throw new Error('Annullamento bloccato: ID della vendita diverso o assente nella riga '+rowNum+'.');
+  }
+  const registered = txLog.used.get(txId);
+  if (!registered || registered.code !== expectedCode || registered.row !== rowNum) {
+    throw new Error('Annullamento bloccato: ID non coerente con il Registro permanente.');
+  }
   if (currentCode !== expectedCode) {
     throw new Error(
       'Verifica fallita alla riga ' + rowNum + ': atteso ' + expectedCode + ', trovato ' + (currentCode || 'vuoto') + '.'
     );
   }
 
-  // Solo vendite NUOVE. Svuota gli snapshot; I/K restano intatti.
-  sheet.getRange(rowNum, 1, 1, 8).clearContent();
-  sheet.getRange(rowNum, 10).clearContent();
-  sheet.getRange(rowNum, 12, 1, 2).clearContent();
-
-  if (txId) {
-    const processedSet = loadProcessedTxIds_();
-    if (processedSet.delete(txId)) {
-      saveProcessedTxIds_(processedSet);
-    }
+  // Il registro degli ID è APPEND-ONLY: non eliminare mai l'ID dalla memoria
+  // dei processati, neppure dopo annullamento. Un replay offline non deve
+  // ricreare una vendita intenzionalmente annullata.
+  const formulas = sheet.getRange(rowNum,9,1,3).getFormulas()[0];
+  if (!formulas[0] || !formulas[2]) {
+    throw new Error('Formule I/K mancanti: annullamento bloccato.');
   }
+  txLog.sheet.appendRow([new Date(), txId, 'ANNULLATA', rowNum, expectedCode]);
+  sheet.getRange(rowNum,1,1,CONFIG.TX_ID_COLUMN).setValues([[
+    '', '', '', '', '', '', '', '', formulas[0], '', formulas[2], '', '', ''
+  ]]);
 
-  return { row: rowNum, code: expectedCode };
+  return { row: rowNum, code: expectedCode, txId };
 }
 
 function addMarket_(ss, payload) {
@@ -626,14 +661,138 @@ function findTotalRow_(sheet, startRow, label) {
   return -1;
 }
 
-function findFreeRowsInColumnC_(sheet, startRow, endRow) {
-  if (endRow < startRow) return [];
-  const colC = sheet.getRange(startRow, 3, endRow - startRow + 1, 1).getValues();
-  const free = [];
-  for (let i = 0; i < colC.length; i++) {
-    if (String(colC[i][0] || '').trim() === '') {
-      free.push(startRow + i);
+/**
+ * Journal immutabile degli ID: resta anche dopo l'annullamento e non ruota
+ * dopo 400 vendite. N di Registro Vendite conserva la corrispondenza riga/ID.
+ * Ogni POST è già serializzato da ScriptLock in doPost.
+ */
+function loadTxLedger_(ss, salesSheet) {
+  const journal = ss.getSheetByName(CONFIG.SHEET_TX_LEDGER);
+  const header = String(salesSheet.getRange(4,CONFIG.TX_ID_COLUMN).getValue()||'');
+  if (!journal || header !== CONFIG.TX_ID_HEADER) {
+    throw new Error('Registro ID POS non configurato. Esegui inventiaPreparaTransazioniPOS dal progetto Apps Script prima di vendere.');
+  }
+  const headings = journal.getRange(1,1,1,5).getValues()[0].map(String);
+  if (headings.join('|') !== CONFIG.TX_LEDGER_HEADERS.join('|')) {
+    throw new Error('Intestazioni del registro ID POS modificate. Operazione interrotta per sicurezza.');
+  }
+  const used = new Map();
+  const logged = new Set();
+  const count = journal.getLastRow() - 1;
+  if(count>0) {
+    const entries = journal.getRange(2,1,count,5).getValues();
+    for(let i=0;i<entries.length;i++) {
+      const row = entries[i];
+      const id = sanitizeTxId_(row[1]),event=String(row[2]||'').trim();
+      if(!id || !['VENDITA','ANNULLATA','PRECEDENTE'].includes(event)) {
+        throw new Error('Registro ID POS incoerente alla riga '+(i+2)+'.');
+      }
+      if(event==='VENDITA' || event==='PRECEDENTE') {
+        const code = event==='VENDITA' ? sanitizeCode_(row[4]) : '';
+        const saleRow = event==='VENDITA' ? Number(row[3]) : 0;
+        if(event==='VENDITA' && (!code || !Number.isInteger(saleRow) ||
+             saleRow<CONFIG.VENDITE_WRITE_START_ROW)) {
+          throw new Error('Registro ID POS danneggiato alla riga '+(i+2)+'.');
+        }
+        if(used.has(id)) throw new Error('ID duplicato nel Registro ID POS: '+id);
+        used.set(id,{code,row:saleRow});
+        logged.add(id);
+      }
     }
+  }
+  // Salva in modo definitivo gli ultimi ID del backend precedente (massimo 400).
+  // Le operazioni più vecchie, già dimenticate dal backend precedente, non
+  // possono essere ricostruite retroattivamente: non inventiamo associazioni.
+  const legacy = loadProcessedTxIds_();
+  for(const id of legacy) {
+    const clean = sanitizeTxId_(id);
+    if(clean && !used.has(clean)) {
+      journal.appendRow([new Date(),clean,'PRECEDENTE',0,'']);
+      used.set(clean,{code:'',row:0});
+      logged.add(clean);
+    }
+  }
+  // Ripara il caso: vendita A:N completata ma journal non scritto per perdita rete
+  // o interruzione successiva. N + riga esistente fanno fede.
+  const total = findTotalRow_(salesSheet,CONFIG.VENDITE_WRITE_START_ROW,CONFIG.VENDITE_TOTAL_LABEL);
+  if(total<=CONFIG.VENDITE_WRITE_START_ROW) throw new Error('Riga TOTALI vendite non trovata.');
+  const active = salesSheet.getRange(CONFIG.VENDITE_WRITE_START_ROW,3,
+    total-CONFIG.VENDITE_WRITE_START_ROW,CONFIG.TX_ID_COLUMN-2).getValues();
+  for(let i=0;i<active.length;i++) {
+    const code = String(active[i][0]||'').trim().toUpperCase();
+    const id = sanitizeTxId_(active[i][CONFIG.TX_ID_COLUMN-3]);
+    const rawId = String(active[i][CONFIG.TX_ID_COLUMN-3]||'').trim();
+    if(rawId && !id) throw new Error('ID malformato in Registro Vendite!N'+(i+CONFIG.VENDITE_WRITE_START_ROW));
+    if(!id)continue;
+    if(!code) throw new Error('ID presente senza codice nella riga '+(i+CONFIG.VENDITE_WRITE_START_ROW)+'. Verifica prima di vendere.');
+    const rowNum = i + CONFIG.VENDITE_WRITE_START_ROW;
+    const previous = used.get(id);
+    if(previous && (previous.code && (previous.code!==code || previous.row!==rowNum))) {
+      throw new Error('ID incongruente tra Registro e Journal: '+id);
+    }
+    if(!logged.has(id)) {
+      journal.appendRow([new Date(),id,'VENDITA',rowNum,code]);
+      logged.add(id);
+      used.set(id,{code,row:rowNum});
+    } else if(previous && !previous.code) {
+      // Un ID PRECEDENTE e una vendita attiva associata non devono entrare in conflitto.
+      used.set(id,{code,row:rowNum});
+    }
+  }
+  return {sheet:journal,used};
+}
+
+/** Setup ESPLICITO, idempotente e non distruttivo per il Registro ID POS. */
+function inventiaPreparaTransazioniPOS() {
+  const lock=LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const ss=SpreadsheetApp.getActiveSpreadsheet();
+    const sales=getRequiredSheet_(ss,CONFIG.SHEET_VENDITE);
+    if(sales.getMaxColumns()<CONFIG.TX_ID_COLUMN) {
+      throw new Error('Registro Vendite senza colonna N: crea prima una copia e verifica la struttura.');
+    }
+    const current=String(sales.getRange(4,CONFIG.TX_ID_COLUMN).getValue()||'');
+    if(current && current!==CONFIG.TX_ID_HEADER) {
+      throw new Error('N4 già occupata: non la sovrascrivo.');
+    }
+    let log=ss.getSheetByName(CONFIG.SHEET_TX_LEDGER);
+    if(!log) log=ss.insertSheet(CONFIG.SHEET_TX_LEDGER);
+    if(log.getLastRow()===0) log.getRange(1,1,1,5).setValues([CONFIG.TX_LEDGER_HEADERS]);
+    else if(log.getRange(1,1,1,5).getValues()[0].join('|')!==CONFIG.TX_LEDGER_HEADERS.join('|')) {
+      throw new Error('Registro ID POS già esistente con intestazioni diverse.');
+    }
+    if(!current) sales.getRange(4,CONFIG.TX_ID_COLUMN).setValue(CONFIG.TX_ID_HEADER);
+    // Nessuna cella storica o nuova viene toccata.
+    loadTxLedger_(ss,sales);
+    sales.hideColumns(CONFIG.TX_ID_COLUMN);
+    log.hideSheet();
+    SpreadsheetApp.flush();
+    Logger.log('Registro ID POS pronto. Le vendite esistenti senza ID rimangono inalterate.');
+  }finally{lock.releaseLock();}
+}
+
+/** Controllo in sola lettura, utilizzabile prima di un aggiornamento. */
+function inventiaVerificaTransazioniPOS() {
+  const ss=SpreadsheetApp.getActiveSpreadsheet();
+  const log=ss.getSheetByName(CONFIG.SHEET_TX_LEDGER);
+  const sales=getRequiredSheet_(ss,CONFIG.SHEET_VENDITE);
+  if(!log || String(sales.getRange(4,CONFIG.TX_ID_COLUMN).getValue()||'')!==CONFIG.TX_ID_HEADER) {
+    throw new Error('Registro ID POS da preparare.');
+  }
+  const rows=log.getLastRow();
+  Logger.log('Registro ID POS: '+Math.max(0,rows-1)+' eventi memorizzati. N4 configurata.');
+}
+
+function findSafeSalesRows_(sheet, startRow, endRow) {
+  if (endRow < startRow) return [];
+  const data = sheet.getRange(startRow,1,endRow-startRow+1,CONFIG.TX_ID_COLUMN).getValues();
+  const free=[];
+  // I/K sono formule precompilate; qualsiasi altro contenuto segnala una
+  // vendita incompleta o una riga riservata che NON possiamo sovrascrivere.
+  const inputIdx = [0,1,2,3,4,5,6,7,9,11,12,13];
+  for(let i=0;i<data.length;i++) {
+    if(inputIdx.every(k=>data[i][k]===''||data[i][k]===null))free.push(startRow+i);
   }
   return free;
 }
@@ -648,7 +807,7 @@ function expandSalesRows_(sheet, totalRow, count) {
   sheet.insertRowsBefore(anchorRow, count);
 
   const templateRow = anchorRow - 1;
-  const formulaCols = [4, 5, 9, 10, 11]; // G è prezzo inserito, non una formula
+  const formulaCols = [9, 11]; // Le altre colonne sono SNAPSHOT, non formule da copiare.
   for (let c = 0; c < formulaCols.length; c++) {
     const col = formulaCols[c];
     const src = sheet.getRange(templateRow, col);
@@ -658,7 +817,7 @@ function expandSalesRows_(sheet, totalRow, count) {
   }
 
   // Copia la convalida dati e il formato di colonna L (Pagamento) e celle di input
-  const inputCols = [1, 2, 3, 6, 7, 8, 12, 13];
+  const inputCols = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14];
   for (let c = 0; c < inputCols.length; c++) {
     const col = inputCols[c];
     sheet.getRange(templateRow, col).copyTo(
@@ -716,8 +875,9 @@ function sanitizeCode_(rawCode) {
 function sanitizeTxId_(rawTxId) {
   if (rawTxId === null || rawTxId === undefined) return '';
   const cleaned = String(rawTxId).trim();
-  if (!cleaned) return '';
-  return cleaned.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  // Vietato modificare silenziosamente gli ID: due ID diversi non devono
+  // mai diventare uguali dopo la sanitizzazione.
+  return /^[A-Za-z0-9_-]{1,64}$/.test(cleaned) ? cleaned : '';
 }
 
 /**
