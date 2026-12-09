@@ -88,11 +88,7 @@ function render(receipt) {
   $('discount-wrap').hidden = !hasDiscount;
   $('discount').textContent = hasDiscount ? '−' + receiptEur(receipt.discountCents) : '';
   $('total').textContent = receiptEur(receipt.totalCents);
-  $('total-label').textContent = fromQuote ? 'TOTALE ORDINE' : 'TOTALE PAGATO';
-  $('manual-paid-wrap').hidden = !fromQuote;
-  $('manual-balance-wrap').hidden = !fromQuote;
-  $('manual-paid').textContent = fromQuote ? receiptEur(receipt.paidCents) : '';
-  $('manual-balance').textContent = fromQuote ? receiptEur(receipt.remainingCents) : '';
+  $('total-label').textContent = 'TOTALE PAGATO';
   const cash = receipt.cashReceivedCents !== null &&
     receipt.cashReceivedCents !== undefined && receipt.cashReceivedCents >= receipt.totalCents;
   $('cash-wrap').hidden = !cash;
