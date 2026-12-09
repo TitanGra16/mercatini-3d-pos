@@ -256,3 +256,26 @@ a { color: inherit; }
   .paper-footer { margin-top: 16mm; }
   a[href]::after { display: none !important; }
 }
+
+
+/* Collega il preventivo a una vendita già incassata senza alterare la cassa. */
+.quote-receipt-panel {
+  background:#fff;
+  border:1px solid #bfdad8;
+  border-radius:15px;
+  padding:22px 24px;
+  margin:0 0 18px;
+  box-shadow:0 8px 26px rgba(27,65,84,.05);
+}
+.quote-receipt-head { display:flex; align-items:center; justify-content:space-between; gap:15px; flex-wrap:wrap; }
+.quote-receipt-head h2 { font-family:Georgia,serif; font-size:23px; color:var(--deep); margin:0 0 10px; }
+.quote-receipt-panel > p { line-height:1.55; color:var(--muted); font-size:13px; max-width:860px; }
+.quote-receipt-panel .field { max-width:740px; margin:15px 0; }
+.quote-receipt-panel select { background:#fff; border:1px solid #bfd5d4; color:var(--ink); font:inherit; border-radius:9px; padding:11px 12px; min-height:43px; width:100%; }
+.quote-receipt-panel button:disabled { opacity:.5; cursor:not-allowed; }
+.quote-receipt-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.quote-receipt-caution { padding:11px 14px; background:#fffaf0; border-left:3px solid #c29342; border-radius:4px; }
+@media (max-width:720px) {
+  .quote-receipt-panel { padding:17px 15px; }
+  .quote-receipt-actions > * { flex:1 1 190px; }
+}
