@@ -243,6 +243,45 @@ function exportPendingSales() {
   showToast('Copia delle vendite creata. Conservala in modo sicuro.', 'success');
 }
 
+async function importPendingSalesFile(file) {
+  if (!file) return;
+  if (uiState.demoMode) {
+    showToast('Esci dalla Demo prima di importare vendite reali.', 'error');
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    showToast('File troppo grande: verifica che sia un backup Inventía.', 'error');
+    return;
+  }
+  try {
+    const data=JSON.parse(await file.text());
+    if (!data || data.format!=='inventia-pending-sales-v1' ||
+        !Array.isArray(data.sales)) {
+      throw new Error('Il file non è un backup di vendite Inventía riconosciuto.');
+    }
+    const s=store.getSettings();
+    if (!isValidAppsScriptUrl(s.apiUrl) || !s.pin) {
+      throw new Error('Configura prima il collegamento al gestionale corretto.');
+    }
+    if (!window.confirm(
+      'Importare '+data.sales.length+' righe già incassate dal backup?\n'+
+      'Verifica che il telefono sia collegato al medesimo Google Sheet.\n'+
+      'Gli ID originali saranno conservati per evitare duplicati.'
+    )) return;
+    const count=store.restorePendingSnapshot(data.sales);
+    await saveOfflineRecoveryCopy();
+    renderPendingBadges();
+    renderCatalog();
+    renderHistory();
+    showToast(count
+      ? 'Importate '+count+' vendite in coda. Controlla e sincronizza.'
+      : 'Tutte le vendite erano già presenti nella coda.',
+      count ? 'success':'default');
+  }catch(error){
+    showToast('Importazione non riuscita: '+(error.message||String(error)),'error');
+  }
+}
+
 async function recoverPendingSales() {
   if (uiState.demoMode) {
     showToast('Esci dalla Demo per ripristinare vendite reali.', 'error');
@@ -1928,6 +1967,12 @@ function bindEvents() {
   $('offline-queue-banner').addEventListener('click', () => switchView('history'));
   $('btn-export-pending').addEventListener('click', exportPendingSales);
   $('btn-recover-pending').addEventListener('click', () => void recoverPendingSales());
+  $('btn-import-pending').addEventListener('click', () => $('pending-import-file').click());
+  $('pending-import-file').addEventListener('change', (event) => {
+    const file=event.target.files?.[0];
+    event.target.value='';
+    if (file) void importPendingSalesFile(file);
+  });
 
   const btnModeSingle = $('btn-mode-single');
   if (btnModeSingle) {
