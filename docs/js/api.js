@@ -21,6 +21,7 @@ export function isValidAppsScriptUrl(rawUrl) {
 
 export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const doFetch = fetchFn || ((...args) => globalThis.fetch(...args));
+  let lastHandshake = null; // Solo RAM: versione backend già verificata.
 
   function ensureConfig(apiUrl, pin) {
     if (!isValidAppsScriptUrl(apiUrl)) {
@@ -75,6 +76,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     if (res.schema !== API_SCHEMA) {
       throw new Error('Backend precedente/non compatibile: aggiorna Code.gs e il deployment Apps Script.');
     }
+    lastHandshake = {url:cfg.url,pin:cfg.pin,data:res};
     return res;
   }
 
@@ -131,6 +133,13 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     const expectedRow = Number(row);
     if (!Number.isInteger(expectedRow) || expectedRow < 75 || !/^ART-\\d{3,}$/.test(normalizedCode)) {
       throw new Error('Riga o codice della vendita non validi.');
+    }
+    const cfg = ensureConfig(apiUrl,pin);
+    // La PWA normalmente conosce già il backend dal ping di avvio:
+    // se è ancora v16, usa subito il percorso compatibile senza POST inutile.
+    if (lastHandshake?.url === cfg.url && lastHandshake?.pin === cfg.pin &&
+        lastHandshake.data.fastUndoVersion !== 1) {
+      return undoSale(apiUrl,pin,{row:expectedRow,code:normalizedCode,txId});
     }
     try {
       // Un solo POST, nessun ping + nessuna lettura del Catalogo sulla risposta.
