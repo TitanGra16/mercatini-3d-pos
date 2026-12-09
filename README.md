@@ -2,7 +2,7 @@
 
 Cassa PWA per mercatini e scambio dati con Google Sheets tramite Google Apps Script, con modalità offline, scansione QR, carrello, vendita singola e storico.
 
-**Stato:** questa versione è preparata nel ramo `feature/magazzino-semplice-2026-12-09` (proposta GitHub). Non è ancora attiva sul sito di produzione fino all'integrazione in `Main` e all'aggiornamento del deployment Apps Script.
+**Stato:** POS v2 con Catalogo, Magazzino, Cassa e stampa etichette già integrati. La protezione ID permanenti è in preparazione nella PR #5: deve essere attivata anche nel progetto Google Apps Script prima di poter essere usata sul foglio reale.
 
 ## Architettura
 
@@ -10,7 +10,8 @@ Cassa PWA per mercatini e scambio dati con Google Sheets tramite Google Apps Scr
 | --- | --- |
 | `Catalogo` (Google Sheets) | Codice ART-xxx, nome, categoria, materiale, variante, prezzo di listino, Mercatino = Sì/No |
 | `Magazzino` (Google Sheets) | Conteggio iniziale manuale, aggiunte nuove stampe, disponibilità e stato |
-| `Registro Vendite` (Google Sheets) | Vendite storiche righe 5:74 (protette), nuove dalla riga 75 |
+| `Registro Vendite` (Google Sheets) | Vendite storiche righe 5:74 (protette), nuove dalla riga 75; N: ID vendite [AUTO], nascosto dopo setup |
+| `Transazioni POS [AUTO]` (Google Sheets) | Journal append-only degli ID utilizzati e annullati, necessario per la protezione dai duplicati |
 | `apps-script/Code.gs` | Backend REST, letture, registrazioni, validazione, prezzi fotografati e sconti |
 | `apps-script/Magazzino.gs` | Automatismo onEdit per aggiungere stampe senza somme manuali |
 | `docs/` | Webapp installabile da smartphone, scansione QR, storico, sincronizzazione offline |
@@ -18,21 +19,22 @@ Cassa PWA per mercatini e scambio dati con Google Sheets tramite Google Apps Scr
 
 **Quando non sono ancora stati inseriti prezzi o quantità, l'app non li inventa.** I prodotti appaiono solo se hanno un nome e la voce `Mercatino = Sì`. I prezzi sono modificabili per ogni vendita; prima di vendere, la scorta dell'articolo deve essere stata contata.
 
-## Guida all'installazione e alla migrazione
+## Installazione e sicurezza transazioni
 
-**Leggi prima di attivare:** [apps-script/SETUP.md](apps-script/SETUP.md).
+Leggi la procedura aggiornata [apps-script/SETUP.md](apps-script/SETUP.md) **prima di distribuire la PR #5**. Il codice del repository, il progetto Apps Script collegato a Google Sheets e la versione del deployment devono essere allineati.
 
-1. Prova il codice su una copia del foglio, lasciando intatte le vendite storiche.
-2. Aggiorna `Code.gs` su Google Apps Script; mantieni `Magazzino.gs` già funzionante.
-3. Congela manualmente i valori storici dopo averli confrontati con un backup.
-4. Pubblica una nuova versione del deployment Google Apps Script.
-5. Soltanto dopo aggiorna GitHub Pages integrando la proposta nel ramo `Main`.
+Per gli ID permanenti:
+1. Fai un backup e prova prima su una copia del foglio.
+2. Aggiorna solo `Code.gs` dal ramo PR #5, mantenendo `Magazzino.gs`.
+3. Esegui `inventiaPreparaTransazioniPOS` per configurare il journal nascosto; verifica con `inventiaVerificaTransazioniPOS`.
+4. Pubblica una nuova versione del deployment Apps Script, mantenendo URL e PIN.
+5. Poi aggiorna la PWA integrando la PR e ricarica l'app sul telefono.
 
-Il backend e la webapp utilizzano lo stesso identificativo di schema `inventia-pos-v2` e rifiutano reciprocamente versioni incompatibili.
+L'API continua a usare lo schema `inventia-pos-v2`; per annullamenti sicuri il client richiede `txLedgerVersion:1`. Le vendite precedenti senza ID in colonna N non sono annullabili automaticamente. Questo evita di cancellare una vendita sbagliata.
 
 ## GitHub Pages
 
-- Sito live (non viene modificato automaticamente dal branch di prova): https://titangra16.github.io/mercatini-3d-pos/
+- Sito live: https://titangra16.github.io/mercatini-3d-pos/
 - Demo indipendente (dati illustrativi): https://titangra16.github.io/mercatini-3d-pos/?demo=1
 
 ## Verifiche
@@ -66,6 +68,6 @@ Se la Cassa è in **modalità Demo**, esci dalla Demo prima di stampare etichett
 5. Premi **Continua al pagamento**, controlla mercatino e totale, poi scegli **Contanti**, **POS / Carta** o un altro metodo. Il tap sul metodo registra la vendita oppure la conserva nella coda offline.
 6. La vendita singola senza carrello è ancora possibile: apri *Vuoi vendere soltanto questo articolo?* nella scheda prodotto.
 
-**Sicurezza operativa:** prima del pagamento devi inserire le quantità reali nel Magazzino. Prezzi mancanti, sconti eccessivi e scorte non contate bloccano il pagamento. Svuotare uno scontrino richiede conferma. Le transazioni sincronizzate sono registrate nel Registro Vendite dalla riga 75. Se la rete manca, la coda locale conserva i movimenti fino alla sincronizzazione, senza perderli o duplicarli tramite ID transazione.
+**Sicurezza operativa:** prima del pagamento devi inserire le quantità reali nel Magazzino. Prezzi mancanti, sconti eccessivi e scorte non contate bloccano il pagamento. Svuotare uno scontrino richiede conferma. Le transazioni sincronizzate sono registrate nel Registro Vendite dalla riga 75. Dopo la migrazione ID, ogni vendita ha anche un txId persistente in N e nel journal tecnico. Se la rete manca, la coda locale conserva i movimenti fino alla sincronizzazione, senza perderli o duplicarli tramite ID transazione.
 
 La nuova schermata usa lo stesso backend Apps Script v2 e non richiede un altro deployment; non modificare `Code.gs` o `Magazzino.gs` per il redesign della Cassa.
