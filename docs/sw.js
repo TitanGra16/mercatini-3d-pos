@@ -4,7 +4,7 @@
  * - Le richieste verso Google Apps Script restano sempre Network-Only (mai in cache)
  */
 
-const CACHE_NAME = 'mercatini-3d-pos-v20-preventivi-ricevute';
+const CACHE_NAME = 'mercatini-3d-pos-v20-preventivi-ricevute-ordini';
 
 const PRECACHE_ASSETS = [
   './',
@@ -14,6 +14,7 @@ const PRECACHE_ASSETS = [
   './ricevuta.css',
   './js/ricevuta.js',
   './js/receipts.js',
+  './js/quote-receipts.js',
   './preventivi.html',
   './preventivi.css',
   './js/preventivi.js',
