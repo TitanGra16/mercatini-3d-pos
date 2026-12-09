@@ -52,7 +52,9 @@ try {
     const rect = el.getBoundingClientRect(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
     const target = document.elementFromPoint(x,y);
     return {rect:{x:rect.x,y:rect.y,w:rect.width,h:rect.height},scrollY:window.scrollY,
-      viewport:window.innerHeight,hit:target?.id || target?.className || target?.tagName};
+      viewportH:window.innerHeight,viewportW:window.innerWidth,docW:document.documentElement.scrollWidth,
+      visualW:window.visualViewport?.width,visualH:window.visualViewport?.height,
+      hit:target?.id || target?.className || target?.tagName};
   });
   console.log('PREVENTIVO-CLICK-DIAG', JSON.stringify(clickDebug));
   await page.locator('#add-extra').click();
