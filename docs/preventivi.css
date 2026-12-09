@@ -195,7 +195,7 @@ a { color: inherit; }
   html, body { width: auto; margin: 0 !important; padding: 0 !important; background: #fff !important; font-size: 11px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .no-print, .editor, .preview-label, .app-header, .privacy-note, .status-message { display: none !important; }
   .page-shell, .workspace, .preview-side { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; }
-  .quote-paper { display: flex !important; box-shadow: none !important; border: 0 !important; border-radius: 0 !important; min-height: 272mm; width: auto !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; background: #fff !important; font-size: 11px; }
+  .quote-paper { display: block !important; box-shadow: none !important; border: 0 !important; border-radius: 0 !important; min-height: 0 !important; width: auto !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; background: #fff !important; font-size: 11px; }
   .paper-topline { margin: 0 0 12mm !important; height: 2mm; flex-basis: 2mm; }
   .paper-head, .paper-hero, .paper-details, .paper-bottom, .paper-totals, .paper-note-block, .paper-footer { break-inside: avoid; page-break-inside: avoid; }
   .paper-table { break-inside: auto; }
@@ -204,6 +204,6 @@ a { color: inherit; }
   .paper-hero { padding: 10mm 0 8mm; }
   .paper-details { margin: 9mm 0; }
   .paper-bottom { margin-top: 9mm; }
-  .paper-footer { margin-top: auto; }
+  .paper-footer { margin-top: 16mm; }
   a[href]::after { display: none !important; }
 }
