@@ -275,32 +275,10 @@ function activeQuoteTotalCents() {
     nonNegativeCents('shipping-fee') + nonNegativeCents('other-fees') +
     nonNegativeCents('tax-amount'));
 }
-function existingQuotePayments() {
+function existingQuoteReceipt() {
   const number = normalizedQuoteKey($('quote-number').value);
-  return number ? readReceipts(localStorage).filter(rec =>
-    rec.kind === 'quote-manual' && rec.quoteKey === number) : [];
-}
-function previousQuotePayments() {
-  const records = existingQuotePayments();
-  const total = activeQuoteTotalCents();
-  if (records.some(rec => rec.totalCents !== total ||
-      rec.clientName !== $('client-name').value.trim() ||
-      rec.businessName !== $('business-name').value.trim())) {
-    throw new Error('Il preventivo è cambiato rispetto alle ricevute già emesse: verifica il numero e i prezzi.');
-  }
-  return records.reduce((sum,rec) => sum + (Number(rec.paidCents) || 0),0);
-}
-function updateQuoteReceiptBalance() {
-  const total = activeQuoteTotalCents(), paid = cents($('quote-receipt-paid').value);
-  $('quote-receipt-order-total').textContent = currency(total);
-  try {
-    const previous = previousQuotePayments();
-    $('quote-receipt-previous').textContent = currency(previous);
-    $('quote-receipt-balance').textContent = currency(Math.max(0,total-previous-paid));
-  } catch (error) {
-    $('quote-receipt-previous').textContent = 'Da verificare';
-    $('quote-receipt-balance').textContent = 'Da verificare';
-  }
+  return number ? readReceipts(localStorage).find(rec =>
+    rec.kind === 'quote-manual' && rec.quoteKey === number) : null;
 }
 function closeQuoteReceiptPanel() {
   $('quote-receipt-panel').hidden = true;
@@ -311,30 +289,32 @@ function openQuoteReceiptPanel() {
   if (err) return showStatus(err,true);
   $('quote-receipt-panel').hidden = false;
   $('quote-receipt-confirmed').checked = false;
-  try {
-    $('quote-receipt-paid').value = (Math.max(0,activeQuoteTotalCents()-previousQuotePayments())/100).toFixed(2);
-  } catch(error) {
-    $('quote-receipt-paid').value = '';
-    showStatus(error.message,true);
-  }
+  $('quote-receipt-order-total').textContent = currency(activeQuoteTotalCents());
   $('quote-receipt-cash').value = '';
-  updateQuoteReceiptBalance();
   $('quote-receipt-panel').scrollIntoView({behavior:'auto',block:'start'});
 }
 function createPaidQuoteReceipt() {
   const err = validateQuote();
   if (err) return showStatus(err,true);
   if (!$('quote-receipt-confirmed').checked) {
-    return showStatus('Conferma prima che il pagamento sia stato realmente incassato.',true);
+    return showStatus('Conferma prima di aver ricevuto il pagamento completo.',true);
   }
   try {
     const snapshot = quoteSnapshot();
-    const previous = previousQuotePayments();
+    const existing = existingQuoteReceipt();
+    if (existing) {
+      if (existing.totalCents !== activeQuoteTotalCents() ||
+          existing.clientName !== snapshot.fields['client-name'].trim() ||
+          existing.businessName !== snapshot.fields['business-name'].trim()) {
+        throw new Error('Il preventivo è cambiato dopo la ricevuta: non posso emettere un doppione con importi diversi.');
+      }
+      showStatus('Ricevuta già emessa: apro la copia originale, senza duplicare il pagamento.',false);
+      window.location.assign('./ricevuta.html?id='+encodeURIComponent(existing.id));
+      return;
+    }
     const receipt = buildQuoteReceipt(snapshot, {
       payment:$('quote-receipt-payment').value,
-      paidAmount:$('quote-receipt-paid').value,
-      cashReceived:$('quote-receipt-cash').value,
-      alreadyPaidCents: previous
+      cashReceived:$('quote-receipt-cash').value
     });
     saveReceipt(localStorage,receipt);
     closeQuoteReceiptPanel();
@@ -409,8 +389,7 @@ function resetQuote() {
 $('open-quote-receipt').addEventListener('click', openQuoteReceiptPanel);
 $('close-quote-receipt').addEventListener('click', closeQuoteReceiptPanel);
 $('create-quote-receipt').addEventListener('click', createPaidQuoteReceipt);
-$('quote-receipt-paid').addEventListener('input', updateQuoteReceiptBalance);
-$('quote-form').addEventListener('input', () => { if (!$('quote-receipt-panel').hidden) updateQuoteReceiptBalance(); });
+$('quote-form').addEventListener('input', () => { if (!$('quote-receipt-panel').hidden) $('quote-receipt-order-total').textContent = currency(activeQuoteTotalCents()); });
 $('quote-form').addEventListener('submit', (e) => e.preventDefault());
 $('quote-form').addEventListener('input', () => { changed = true; render(); });
 $('quote-form').addEventListener('change', () => { changed = true; render(); });
