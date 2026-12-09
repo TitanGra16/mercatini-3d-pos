@@ -641,7 +641,7 @@ function findFreeRowsInColumnC_(sheet, startRow, endRow) {
 /**
  * Inserisce nuove righe PRIMA dell'ultima riga dati (totalRow - 1) in modo che
  * Google Sheets espanda automaticamente i riferimenti $5:$304 in tutti i SUMIF
- * dei fogli "Catalogo & Magazzino" e "Mercatini & Spese", copiando formule e validazioni.
+ * dei fogli "Catalogo" e "Mercatini & Spese", copiando formule e validazioni.
  */
 function expandSalesRows_(sheet, totalRow, count) {
   const anchorRow = totalRow - 1;
@@ -982,17 +982,7 @@ function getFormulaArgSeparator_(ss) {
   return ';';
 }
 
-function buildCanonicalSalesFormulas_(rowNum, catEnd, sep) {
-  const r = rowNum;
-  return {
-    4: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$B$6:$B$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '"Codice non trovato"))',
-    5: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$C$6:$C$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '""))',
-    7: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$J$6:$J$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
-    9: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*N(G' + r + ')-N(H' + r + '))',
-    10: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$I$6:$I$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
-    11: '=IF(C' + r + '=""' + sep + '""' + sep + 'I' + r + '-J' + r + ')'
-  };
-}
+// Le formule storiche dei prezzi non vengono mai rigenerate: usiamo snapshot fissi.
 
 function buildCanonicalMarketsFormulas_(rowNum, salesEnd, sep) {
   const r = rowNum;
@@ -1106,19 +1096,8 @@ function healSheetFormulas_(ss, sheet, startRow, totalLabel, formulaCols, fallba
   return repaired;
 }
 
-function healSalesSheetFormulas_(ss, salesSheet) {
-  const sheet = salesSheet || ss.getSheetByName(CONFIG.SHEET_VENDITE);
-  const catEnd = getCatalogEndRow_(ss);
-  return healSheetFormulas_(
-    ss,
-    sheet,
-    CONFIG.VENDITE_START_ROW,
-    CONFIG.VENDITE_TOTAL_LABEL,
-    [4, 5, 7, 9, 10, 11],
-    function (rowNum, sep) {
-      return buildCanonicalSalesFormulas_(rowNum, catEnd, sep);
-    }
-  );
+function healSalesSheetFormulas_() {
+  throw new Error('Riparazione automatica delle vendite disabilitata per proteggere lo storico.');
 }
 
 function healMarketsSheetFormulas_(ss) {
@@ -1136,15 +1115,8 @@ function healMarketsSheetFormulas_(ss) {
   );
 }
 
-function healWorkbookFormulas_(ss) {
-  let total = healSalesSheetFormulas_(ss);
-  if (total > 0) {
-    // Ricalcola Registro Vendite prima di controllare Mercatini & Spese,
-    // così gli #ERROR! derivati dai SUMIF spariscono già da soli.
-    SpreadsheetApp.flush();
-  }
-  total += healMarketsSheetFormulas_(ss);
-  return total;
+function healWorkbookFormulas_() {
+  throw new Error('Riparazione automatica legacy disabilitata per proteggere lo storico.');
 }
 
 /**
