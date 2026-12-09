@@ -1,0 +1,120 @@
+import { chromium } from 'playwright';
+import { createServer } from 'node:http';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { resolve, extname, sep } from 'node:path';
+import assert from 'node:assert/strict';
+
+const docRoot=resolve('docs');
+const types={'.html':'text/html;charset=utf-8','.css':'text/css;charset=utf-8',
+  '.js':'text/javascript;charset=utf-8','.json':'application/json;charset=utf-8',
+  '.svg':'image/svg+xml','.png':'image/png'};
+const server=createServer((req,res)=>{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  const rel=decodeURIComponent(pathname)==='/'?'index.html':decodeURIComponent(pathname).slice(1);
+  const target=resolve(docRoot,rel);
+  if(!target.startsWith(docRoot+sep) || !existsSync(target) || !statSync(target).isFile()){
+    res.writeHead(404);res.end('Not found');return;
+  }
+  res.writeHead(200,{'Content-Type':types[extname(target)]||'application/octet-stream',
+    'Cache-Control':'no-store'});
+  createReadStream(target).pipe(res);
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const port=server.address().port,base='http://127.0.0.1:'+port;
+const browser=await chromium.launch({headless:true});
+const context=await browser.newContext({
+  viewport:{width:390,height:844},isMobile:true,hasTouch:true,acceptDownloads:true
+});
+const page=await context.newPage();
+const pageErrors=[];
+page.on('pageerror',err=>pageErrors.push(err.message));
+const queue=()=>page.evaluate(()=>{
+  try {return JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]');}
+  catch {return null;}
+});
+try {
+  await page.goto(base+'/?demo=1',{waitUntil:'networkidle'});
+  await page.locator('#catalog-list .catalog-item').first().waitFor({state:'visible'});
+  assert.equal(await page.locator('#demo-banner').isVisible(),true,'Demo inizializzata');
+  console.log('PASS: Demo e catalogo caricati su viewport smartphone');
+
+  // Effettua una vendita dimostrativa ONLINE, senza alcun endpoint Apps Script.
+  await page.locator('#catalog-list .catalog-item').first().click();
+  await page.locator('#btn-add-to-cart').click();
+  await page.locator('#btn-cart-checkout').click();
+  await page.locator('#checkout-dialog').waitFor({state:'visible'});
+  await page.locator('#checkout-payment-primary button').first().click();
+  await page.waitForFunction(()=>{
+    const x=JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]');
+    return x.length===0;
+  });
+  assert.equal((await queue()).length,0);
+  console.log('PASS: carrello → pagamento Demo online, nessuna coda pendente');
+
+  // Il service worker deve installarsi prima della prova realmente offline.
+  await page.evaluate(async()=>{
+    if(!('serviceWorker' in navigator))throw new Error('Service worker non disponibile');
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload({waitUntil:'networkidle'});
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  await page.locator('#catalog-list .catalog-item').first().waitFor({state:'visible'});
+  console.log('PASS: service worker installato e controllante');
+
+  await context.setOffline(true);
+  await page.locator('#catalog-list .catalog-item').first().click();
+  await page.locator('#btn-add-to-cart').click();
+  await page.locator('#btn-cart-checkout').click();
+  await page.locator('#checkout-dialog').waitFor({state:'visible'});
+  await page.locator('#checkout-payment-primary button').first().click();
+  await page.waitForFunction(()=>
+    JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length===1);
+  const before=await queue();
+  assert.equal(before.length,1);
+  assert.equal(before[0].paidLocally,true);
+  assert.match(before[0].txId,/^tx_[a-z0-9_-]+$/i);
+  console.log('PASS: vendita Demo pagata offline salvata con ID permanente');
+
+  await page.locator('button[data-view="history"]').click();
+  assert.equal(await page.locator('#pending-money-amount').isVisible(),true);
+  assert.equal(await page.locator('#btn-export-pending').isEnabled(),true);
+  assert.equal(await page.locator('#pending-list .is-pending').count(),1);
+  console.log('PASS: importo in coda, ID e storico visibili');
+
+  const [download]=await Promise.all([
+    page.waitForEvent('download',{timeout:10000}),
+    page.locator('#btn-export-pending').click()
+  ]);
+  const exported=JSON.parse(readFileSync(await download.path(),'utf8'));
+  assert.equal(exported.format,'inventia-pending-sales-v1');
+  assert.equal(exported.sales[0].txId,before[0].txId);
+  assert.equal(Object.hasOwn(exported,'pin'),false);
+  console.log('PASS: esportazione backup JSON con ID invariato e senza credenziali');
+
+  // Il reload non deve cancellare la coda Demo solo perché ?demo=1 è presente.
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>
+    JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length===1);
+  assert.equal((await queue()).length,1);
+  assert.equal((await queue())[0].txId,before[0].txId);
+  console.log('PASS: PWA ricaricata OFFLINE senza perdere incassi');
+
+  const overflow=await page.evaluate(()=>({
+    viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth
+  }));
+  assert.ok(overflow.scroll<=overflow.viewport+3,
+    'Interfaccia mobile deborda: '+JSON.stringify(overflow));
+  console.log('PASS: layout smartphone senza overflow orizzontale');
+
+  await context.setOffline(false);
+  await page.locator('button[data-view="history"]').click();
+  await page.locator('#btn-sync-now').click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length===0);
+  assert.equal((await queue()).length,0);
+  assert.deepEqual(pageErrors,[]);
+  console.log('PASS: conferma sincronizzazione Demo, coda azzerata solo dopo registrazione');
+  console.log('BROWSER E2E: 9 CONTROLLI SUPERATI');
+} finally {
+  await browser.close();
+  await new Promise(resolve=>server.close(resolve));
+}
