@@ -98,6 +98,27 @@ try {
   console.log('PASS: service worker installato e controllante');
 
   await context.setOffline(true);
+  // Le librerie QR non si scaricano al caricamento, ma DEVONO funzionare
+  // anche senza rete dopo il primo precache della PWA.
+  await page.locator('button[data-view="settings"]').click();
+  await page.locator('#input-api-url').fill('https://script.google.com/macros/s/FAKE_QR_TEST/exec');
+  await page.locator('#input-api-pin').fill('000000');
+  await page.locator('#btn-show-team-qr').click();
+  await page.locator('#team-qr-drawer').waitFor({state:'visible',timeout:15000});
+  assert.equal(await page.evaluate(()=>typeof window.qrcode),'function');
+  assert.ok(await page.locator('#team-qr-svg-wrap svg').count()>0);
+  await page.locator('#btn-hide-team-qr').click();
+  await page.locator('button[data-view="pos"]').click();
+  await page.locator('#btn-toggle-scanner').click();
+  await page.waitForFunction(()=>typeof window.Html5Qrcode==='function',
+    null,{timeout:15000});
+  await page.waitForFunction(()=>!document.getElementById('btn-toggle-scanner').disabled,
+    null,{timeout:15000});
+  if (await page.locator('#scanner-controls').isVisible()) {
+    await page.locator('#btn-stop-scanner').click();
+  }
+  console.log('PASS: librerie per pairing e scanner QR disponibili dalla cache anche offline');
+
   await page.locator('#catalog-list .catalog-item').first().click();
   await page.locator('#btn-demo-scan').click(); // QR simulato: aggiunge un altro pezzo subito.
   assert.equal(await page.locator('#cart-count-pill').textContent(),'2 pezzi');
@@ -151,7 +172,7 @@ try {
   assert.equal((await queue()).length,0);
   assert.deepEqual(pageErrors,[]);
   console.log('PASS: conferma sincronizzazione Demo, coda azzerata solo dopo registrazione');
-  console.log('BROWSER E2E: 10 CONTROLLI SUPERATI');
+  console.log('BROWSER E2E: 11 CONTROLLI SUPERATI');
 } finally {
   await browser.close();
   await new Promise(resolve=>server.close(resolve));
