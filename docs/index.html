@@ -292,6 +292,17 @@
         <div id="cart-payment-secondary" class="payment-secondary hidden" aria-hidden="true"></div>
       </div>
 
+      <!-- Ultimo acquisto: la stampa si abilita solo dopo l'incasso. -->
+      <div id="last-receipt-card" class="card last-receipt-card hidden" aria-live="polite">
+        <div class="last-receipt-copy">
+          <span class="last-receipt-eyebrow">ACQUISTO INCASSATO</span>
+          <strong id="last-receipt-title">Ricevuta disponibile</strong>
+          <p id="last-receipt-subtitle">Stampa un promemoria non fiscale per il cliente.</p>
+        </div>
+        <a id="last-receipt-link" class="btn btn-primary btn-block" href="./ricevuta.html">Stampa ricevuta di cortesia</a>
+        <small>Non fiscale · Non registra un'altra vendita</small>
+      </div>
+
       <!-- Catalogo Rapido -->
       <div class="card">
         <div class="card-header">
@@ -342,6 +353,17 @@
           <button id="btn-import-pending" type="button" class="btn btn-secondary btn-sm">Importa file di backup JSON</button>
           <input id="pending-import-file" class="hidden" type="file" accept=".json,application/json" aria-label="Carica backup della coda offline">
         </details>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Ricevute di cortesia sul dispositivo</h2>
+            <p class="card-subtitle">Ristampa dei pagamenti incassati con questa cassa; le ricevute annullate non si possono ristampare.</p>
+          </div>
+        </div>
+        <div id="receipt-history-list" class="sale-log-list"></div>
+        <p class="receipt-history-help">Archivio locale delle ultime 50 ricevute. Non sostituisce il Registro Vendite né un documento fiscale. Su altri dispositivi l'elenco non è disponibile.</p>
       </div>
 
       <div class="card">
