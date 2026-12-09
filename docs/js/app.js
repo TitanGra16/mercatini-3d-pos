@@ -43,7 +43,8 @@ const uiState = {
   burstFlashTimerId: null,
   scannerController: null,
   demoMode: false,
-  demoScanIndex: 0
+  demoScanIndex: 0,
+  checkoutMode: null
 };
 
 /* ============================================================================
@@ -719,8 +720,8 @@ function renderActiveSaleCard() {
   const addCartLabel = $('add-to-cart-label');
   if (addCartLabel) {
     addCartLabel.textContent = hasCartItems
-      ? `Aggiungi al carrello (${cartSummary.itemsCount} già presenti)`
-      : 'Aggiungi al carrello (scontrino unico)';
+      ? `Aggiungi allo scontrino · ${cartSummary.itemsCount} pezzi`
+      : 'Aggiungi allo scontrino';
   }
 
   const payLabel = $('pay-section-label');
@@ -730,17 +731,17 @@ function renderActiveSaleCard() {
     } else if (isExhausted) {
       payLabel.textContent = 'Articolo esaurito — 0 pezzi disponibili';
     } else if (hasCartItems) {
-      payLabel.textContent = 'Oppure registra solo questo articolo a parte';
+      payLabel.textContent = 'Questa vendita sarà separata dallo scontrino in corso.';
     } else {
-      payLabel.textContent = 'Oppure tocca il pagamento per vendita singola immediata';
+      payLabel.textContent = 'Usa questa opzione solo se vendi un articolo senza carrello.';
     }
     payLabel.className = cannotSell ? 'pay-section-label is-exhausted' : 'pay-section-label';
   }
 
-  renderPaymentButtons($('payment-primary'), $('payment-secondary'), {
-    disabled: uiState.isRecording || cannotSell || !priceReady,
-    onPay: (method) => handleRecordSale(method)
-  });
+  const singleButton = $('btn-single-checkout');
+  if (singleButton) {
+    singleButton.disabled = uiState.isRecording || cannotSell || !priceReady;
+  }
 }
 
 function renderPaymentButtons(primaryWrap, secondaryWrap, { disabled = false, onPay }) {
@@ -838,7 +839,7 @@ function renderFloatingCartBar() {
   const totalEl = $('floating-cart-total');
   if (badge) badge.textContent = String(summary.itemsCount);
   if (totalEl) {
-    totalEl.textContent = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'Su foglio';
+    totalEl.textContent = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'Prezzo da inserire';
   }
 }
 
@@ -869,7 +870,7 @@ function renderCartCard() {
     const lineNet = computeSaleTotal(item.unitPrice, item.qty, item.discount);
 
     const subDetails = [
-      item.unitPrice !== null ? `${formatEur(item.unitPrice)} cad.` : 'Prezzo su foglio',
+      item.unitPrice !== null ? `${formatEur(item.unitPrice)} cad.` : 'Prezzo da inserire',
       item.discount > 0 ? `sconto −${formatEur(item.discount)}` : '',
       lineNet !== null ? `Tot: ${formatEur(lineNet)}` : '',
       item.note ? `“${item.note}”` : ''
@@ -968,15 +969,83 @@ function renderCartCard() {
 
   $('cart-total').textContent = summary.grandTotal !== null
     ? formatEur(summary.grandTotal)
-    : 'Completa tutti i prezzi / sconti';
+    : 'Prezzi da completare';
 
+  const canCheckout = !uiState.isRecording &&
+    summary.grandTotal !== null && !summary.hasUnknownPrice &&
+    summary.itemsCount > 0;
+  const checkoutButton = $('btn-cart-checkout');
+  if (checkoutButton) checkoutButton.disabled = !canCheckout;
+  const readyHint = $('cart-ready-hint');
+  if (readyHint) {
+    readyHint.textContent = canCheckout
+      ? 'Controlla i prodotti, poi scegli il metodo di pagamento.'
+      : 'Inserisci i prezzi mancanti oppure correggi lo sconto prima di continuare.';
+  }
   renderCashChange(summary.grandTotal);
   renderScanModeUi();
+}
 
-  renderPaymentButtons($('cart-payment-primary'), $('cart-payment-secondary'), {
-    disabled: uiState.isRecording || summary.grandTotal === null || summary.hasUnknownPrice,
-    onPay: (method) => handleCheckoutCart(method)
+/**
+ * Passaggio unico di pagamento: niente cinque pulsanti diversi disseminati
+ * tra scheda articolo e carrello. Conferma sempre mercatino e totale.
+ */
+function closeCheckoutDialog() {
+  const dialog = $('checkout-dialog');
+  if (!dialog) return;
+  if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+  else dialog.classList.remove('is-open');
+  uiState.checkoutMode = null;
+}
+
+function openCheckoutDialog(mode) {
+  if (uiState.isRecording || uiState.isSyncing) {
+    showToast('Una sincronizzazione è in corso: verifica prima il risultato.', 'error');
+    return;
+  }
+  if (!ensureMarketSelected()) return;
+  const validMode = mode === 'single' ? 'single' : 'cart';
+  const dialog = $('checkout-dialog');
+  if (!dialog) return;
+  let amount, count;
+  if (validMode === 'cart') {
+    const cart = store.getCart();
+    const summary = computeCartTotals(cart);
+    if (!cart.items.length || summary.grandTotal === null || summary.hasUnknownPrice) {
+      showToast('Completa tutti i prezzi e controlla lo sconto.', 'error');
+      renderCartCard();
+      return;
+    }
+    amount = summary.grandTotal;
+    count = summary.itemsCount;
+  } else {
+    const product = uiState.selectedCode && store.findProductByCode(uiState.selectedCode);
+    const total = computeSaleTotal(uiState.unitPrice, uiState.qty, uiState.discount);
+    if (!product || !Number.isInteger(uiState.qty) || uiState.qty <= 0 ||
+        product.remaining === null || product.remaining === undefined ||
+        total === null || uiState.discount > uiState.unitPrice * uiState.qty) {
+      showToast('Verifica disponibilità, quantità, prezzo e sconto.', 'error');
+      return;
+    }
+    amount = total;
+    count = uiState.qty;
+  }
+  uiState.checkoutMode = validMode;
+  $('checkout-title').textContent = validMode === 'cart' ? 'Paga lo scontrino' : 'Paga questo articolo';
+  $('checkout-market').textContent = 'Mercatino: ' + store.getSettings().activeMarket;
+  $('checkout-count').textContent = count + (count === 1 ? ' pezzo' : ' pezzi');
+  $('checkout-total').textContent = formatEur(amount);
+  renderPaymentButtons($('checkout-payment-primary'), $('checkout-payment-secondary'), {
+    onPay: (method) => {
+      if (!uiState.checkoutMode) return;
+      const chosenMode = uiState.checkoutMode;
+      closeCheckoutDialog();
+      if (chosenMode === 'cart') void handleCheckoutCart(method);
+      else void handleRecordSale(method);
+    }
   });
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.classList.add('is-open');
 }
 
 /* ============================================================================
@@ -1145,6 +1214,10 @@ function handleRemoveCartItem(itemId) {
 }
 
 function handleClearCart() {
+  if (store.getCart().items.length > 0 &&
+      !window.confirm('Vuoi svuotare lo scontrino? Gli articoli selezionati verranno rimossi.')) {
+    return;
+  }
   store.clearCart();
   uiState.cashGiven = '';
   uiState.lastBurstCode = null;
@@ -1857,6 +1930,11 @@ function bindEvents() {
   });
 
   $('btn-add-to-cart').addEventListener('click', () => handleAddToCart());
+  $('btn-single-checkout').addEventListener('click', () => openCheckoutDialog('single'));
+  $('btn-cart-checkout').addEventListener('click', () => openCheckoutDialog('cart'));
+  $('btn-close-checkout').addEventListener('click', closeCheckoutDialog);
+  $('btn-back-checkout').addEventListener('click', closeCheckoutDialog);
+  $('checkout-dialog').addEventListener('close', () => { uiState.checkoutMode = null; });
   $('btn-clear-cart').addEventListener('click', () => handleClearCart());
   const floatingCartBtn = $('btn-floating-cart');
   if (floatingCartBtn) {
