@@ -47,16 +47,14 @@ try {
   await first.locator('[data-key="qty"]').fill('2');
   await first.locator('[data-key="internalCost"]').fill('4');
   await first.locator('[data-key="salePrice"]').fill('10');
+  const mobileViewport = await page.evaluate(() => ({
+    width:window.innerWidth,
+    height:window.innerHeight,
+    docWidth:document.documentElement.scrollWidth
+  }));
+  assert.ok(mobileViewport.width <= 430 && mobileViewport.docWidth <= 430,
+    'La pagina preventivi non deve allargare lo schermo: ' + JSON.stringify(mobileViewport));
   await page.locator('#add-extra').scrollIntoViewIfNeeded();
-  const clickDebug = await page.locator('#add-extra').evaluate((el) => {
-    const rect = el.getBoundingClientRect(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
-    const target = document.elementFromPoint(x,y);
-    return {rect:{x:rect.x,y:rect.y,w:rect.width,h:rect.height},scrollY:window.scrollY,
-      viewportH:window.innerHeight,viewportW:window.innerWidth,docW:document.documentElement.scrollWidth,
-      visualW:window.visualViewport?.width,visualH:window.visualViewport?.height,
-      hit:target?.id || target?.className || target?.tagName};
-  });
-  console.log('PREVENTIVO-CLICK-DIAG', JSON.stringify(clickDebug));
   await page.locator('#add-extra').click();
   const extra = page.locator('#lines-editor tr').last();
   await extra.locator('[data-key="name"]').fill('Pacchetto regalo');
@@ -95,6 +93,7 @@ try {
   await page.locator('#import-quote').setInputFiles({
     name:'bozza.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(draft))
   });
+  await page.waitForFunction(() => document.getElementById('client-name').value === 'Cliente di prova');
   assert.equal(await page.locator('#client-name').inputValue(), 'Cliente di prova');
   assert.equal(normalizeSpace(await page.locator('#p-total').innerText()), '25,00 €');
   assert.equal(exceptions.length, 0, 'Errori JavaScript: ' + exceptions.join('; '));
