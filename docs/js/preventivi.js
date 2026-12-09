@@ -1,5 +1,7 @@
 /* Inventía · Preventivi cliente. Solo dati locali: nessuna API, vendita o storage automatico. */
 'use strict';
+import { eligibleReceipts, attachQuoteToReceipt } from './quote-receipts.js';
+import { receiptEur } from './receipts.js';
 
 const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
@@ -255,13 +257,47 @@ function validateQuote() {
   if (nonNegativeCents('deposit') > total) return "L'acconto richiesto è superiore al totale preventivo.";
   return '';
 }
-function exportJson() {
-  const obj = {
+function currentDraft() {
+  return {
     format: 'inventia-preventivo-v1',
     createdAt: new Date().toISOString(),
-    fields: Object.fromEntries(FIELDS.map((id) => [id, $(id).value])),
+    fields: Object.fromEntries(FIELDS.map(id => [id, $(id).value])),
     lines: readLines()
   };
+}
+function populateMatchingReceipts() {
+  const err = validateQuote();
+  if (err) { showStatus(err, true); return false; }
+  let matches;
+  try { matches = eligibleReceipts(localStorage, currentDraft()); }
+  catch (error) { showStatus(error.message, true); return false; }
+  const select = $('matching-receipt');
+  select.replaceChildren();
+  $('open-attached-receipt').hidden = true;
+  $('attach-receipt').disabled = matches.available.length === 0;
+  if (!matches.available.length) {
+    $('quote-receipt-help').textContent =
+      'Nessun incasso di ' + currency(matches.quote.quoteTotalCents) +
+      (matches.quote.depositCents>0 ? ' o acconto di '+currency(matches.quote.depositCents) : '') +
+      ' presente su questo dispositivo. Se hai già incassato su un altro telefono, devi aprire il preventivo su quel telefono. La ricevuta non può essere emessa da un ordine non ancora pagato.';
+  } else {
+    for (const receipt of matches.available) {
+      const option = document.createElement('option');
+      option.value = receipt.id;
+      option.textContent = receipt.reference + ' · ' + currency(receipt.totalCents) +
+        ' · ' + receipt.market + ' · ' + (receipt.mode==='acconto'?'Acconto':'Saldo') +
+        (receipt.demo?' · DEMO':'') +
+        (receipt.status==='in_attesa'?' · in attesa di sincronizzazione':'');
+      select.append(option);
+    }
+    $('quote-receipt-help').textContent = 'Scegli il pagamento corretto verificando importo, mercatino e riferimento. Non basta che il totale sia uguale: la vendita deve appartenere a questo cliente.';
+  }
+  $('quote-receipt-panel').hidden = false;
+  return true;
+}
+
+function exportJson() {
+  const obj = currentDraft();
   const text = JSON.stringify(obj, null, 2);
   const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -312,6 +348,7 @@ function resetQuote() {
   $('quote-expiry').value = localDate(expiry);
   addLine('Articolo', 1);
   changed = false;
+  $('quote-receipt-panel').hidden = true;
   showStatus('', false);
 }
 $('quote-form').addEventListener('submit', (e) => e.preventDefault());
@@ -323,6 +360,22 @@ $('new-quote').addEventListener('click', () => {
   if (!changed || window.confirm('Creare un nuovo preventivo? I dati non esportati andranno persi.')) resetQuote();
 });
 $('export-quote').addEventListener('click', exportJson);
+$('open-receipt-link').addEventListener('click', () => {
+  if (populateMatchingReceipts()) $('quote-receipt-panel').scrollIntoView({block:'nearest'});
+});
+$('close-receipt-link').addEventListener('click', () => { $('quote-receipt-panel').hidden = true; });
+$('attach-receipt').addEventListener('click', () => {
+  if (!populateMatchingReceipts()) return;
+  const choice = $('matching-receipt').value;
+  if (!choice) return showStatus('Nessuna vendita incassata corrispondente.', true);
+  if (!window.confirm('Hai verificato che questo pagamento si riferisca proprio al preventivo corrente? Il documento mostrerà questi dettagli senza cambiare vendite o magazzino.')) return;
+  try {
+    const linked = attachQuoteToReceipt(localStorage, choice, currentDraft());
+    $('open-attached-receipt').href = './ricevuta.html?id=' + encodeURIComponent(linked.id);
+    $('open-attached-receipt').hidden = false;
+    showStatus('Preventivo ' + linked.quote.number + ' collegato alla ricevuta ' + linked.reference + '. Apri la ricevuta per stamparla.', false);
+  } catch (error) { showStatus(error.message || 'Impossibile collegare il preventivo.', true); }
+});
 $('import-quote').addEventListener('change', async (event) => {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
@@ -332,6 +385,7 @@ $('import-quote').addEventListener('change', async (event) => {
     const draft = JSON.parse(await file.text());
     if (changed && !window.confirm('Caricare la bozza sostituendo il preventivo attuale?')) return;
     applyDraft(draft);
+    $('quote-receipt-panel').hidden = true;
     showStatus('Bozza caricata dal dispositivo. Controlla prezzi e condizioni prima di stamparla.', false);
   } catch (e) { showStatus(e instanceof Error ? e.message : 'Impossibile leggere la bozza.', true); }
 });
