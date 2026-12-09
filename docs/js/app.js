@@ -27,6 +27,7 @@ const uiState = {
   activeView: 'pos',
   selectedCode: null,
   qty: 1,
+  unitPrice: null,
   discount: 0,
   cashGiven: '',
   selectedCategory: 'Tutti',
@@ -556,6 +557,7 @@ function selectProduct(rawCode) {
 
   uiState.selectedCode = code;
   uiState.qty = maxQty === 0 ? 0 : 1;
+  uiState.unitPrice = product && product.price !== null && product.price !== undefined ? Number(product.price) : null;
   uiState.discount = 0;
   $('sale-discount').value = '0';
   $('sale-note').value = '';
@@ -681,6 +683,10 @@ function renderActiveSaleCard() {
     qtyLabel.textContent = hasStockCap ? `Quantità (max ${maxQty})` : 'Quantità';
   }
   $('sale-qty').textContent = String(uiState.qty);
+  const priceField = $('sale-price');
+  if (priceField && document.activeElement !== priceField) {
+    priceField.value = uiState.unitPrice === null ? '' : String(uiState.unitPrice);
+  }
   $('btn-qty-minus').disabled = isExhausted || uiState.qty <= 1;
   $('btn-qty-plus').disabled = isExhausted || uiState.qty >= maxQty;
 
@@ -688,8 +694,10 @@ function renderActiveSaleCard() {
     chip.classList.toggle('is-active', Number(chip.getAttribute('data-discount')) === uiState.discount);
   });
 
-  const total = computeSaleTotal(product.price, uiState.qty, uiState.discount);
-  $('sale-total').textContent = total !== null ? formatEur(total) : 'Calcolato sul foglio';
+  const total = computeSaleTotal(uiState.unitPrice, uiState.qty, uiState.discount);
+  const priceReady = uiState.unitPrice !== null && Number.isFinite(uiState.unitPrice) &&
+    uiState.unitPrice >= 0 && uiState.discount <= Math.round(uiState.unitPrice * uiState.qty * 100) / 100;
+  $('sale-total').textContent = priceReady && total !== null ? formatEur(total) : 'Inserisci prezzo / controlla sconto';
 
   const cart = store.getCart();
   const cartSummary = computeCartTotals(cart);
@@ -720,7 +728,7 @@ function renderActiveSaleCard() {
   }
 
   renderPaymentButtons($('payment-primary'), $('payment-secondary'), {
-    disabled: uiState.isRecording || isExhausted,
+    disabled: uiState.isRecording || isExhausted || !priceReady,
     onPay: (method) => handleRecordSale(method)
   });
 }
@@ -870,7 +878,17 @@ function renderCartCard() {
             el('span', { className: 'cart-item-code', text: item.code }),
             el('span', { className: 'cart-item-name', text: item.productName || item.code })
           ),
-          el('div', { className: 'cart-item-sub', text: subDetails })
+          el('div', { className: 'cart-item-sub', text: subDetails }),
+          el('label', { className: 'cart-price-label' },
+            'Prezzo unitario (€)',
+            el('input', {
+              type: 'number', min: '0', max: '10000', step: '0.01',
+              inputmode: 'decimal', className: 'text-field cart-price-input',
+              value: item.unitPrice === null || item.unitPrice === undefined ? '' : String(item.unitPrice),
+              'aria-label': 'Prezzo unitario ' + item.code,
+              onChange: (event) => handleCartPriceChange(item.id, event.target.value)
+            })
+          )
         ),
         el(
           'div',
@@ -940,13 +958,13 @@ function renderCartCard() {
 
   $('cart-total').textContent = summary.grandTotal !== null
     ? formatEur(summary.grandTotal)
-    : 'Calcolato sul foglio';
+    : 'Completa tutti i prezzi / sconti';
 
   renderCashChange(summary.grandTotal);
   renderScanModeUi();
 
   renderPaymentButtons($('cart-payment-primary'), $('cart-payment-secondary'), {
-    disabled: uiState.isRecording,
+    disabled: uiState.isRecording || summary.grandTotal === null || summary.hasUnknownPrice,
     onPay: (method) => handleCheckoutCart(method)
   });
 }
@@ -1024,7 +1042,7 @@ function applyDemoSales(salesEntries) {
       prod.sold = (Number(prod.sold) || 0) + entry.qty;
     }
 
-    const unitPrice = prod ? prod.price : entry.unitPrice;
+    const unitPrice = entry.unitPrice;
     const total = computeSaleTotal(unitPrice, entry.qty, entry.discount) || 0;
     recentSales.unshift({
       row: nextRow++,
@@ -1058,7 +1076,7 @@ function handleAddToCart() {
     store.addToCart({
       code: uiState.selectedCode,
       productName: addedName,
-      unitPrice: product ? product.price : null,
+      unitPrice: uiState.unitPrice,
       qty: addedQty,
       discount: uiState.discount,
       note: $('sale-note').value
@@ -1072,12 +1090,23 @@ function handleAddToCart() {
 
   uiState.selectedCode = null;
   uiState.qty = 1;
+  uiState.unitPrice = null;
   uiState.discount = 0;
   renderActiveSaleCard();
   renderCartCard();
   renderCatalog();
   triggerFeedback('ok');
   showToast(`Nel carrello: ${addedQty}× ${addedName}`, 'success');
+}
+
+function handleCartPriceChange(itemId, rawPrice) {
+  try {
+    store.updateCartItemPrice(itemId, rawPrice);
+  } catch (err) {
+    showToast(err.message || 'Prezzo non valido.', 'error');
+    triggerFeedback('error');
+  }
+  renderCartCard();
 }
 
 function handleCartQtyChange(itemId, nextQty) {
@@ -1188,7 +1217,7 @@ async function handleRecordSale(paymentMethod) {
       market: settings.activeMarket,
       code: uiState.selectedCode,
       productName: product ? product.name : uiState.selectedCode,
-      unitPrice: product ? product.price : null,
+      unitPrice: uiState.unitPrice,
       qty: uiState.qty,
       discount: uiState.discount,
       payment: paymentMethod,
@@ -1269,10 +1298,10 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
   try {
     const res = await api.recordSales(settings.apiUrl, settings.pin, queue);
     const rejectedErrors = Array.isArray(res.errors) ? res.errors : [];
+    // Le vendite rifiutate rimangono in coda, visibili e recuperabili.
     const doneIds = [
       ...(res.inserted || []).map((x) => x.txId),
-      ...(res.skippedDuplicates || []).map((x) => x.txId),
-      ...rejectedErrors.map((x) => x.txId)
+      ...(res.skippedDuplicates || []).map((x) => x.txId)
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
@@ -1597,12 +1626,12 @@ function renderHistory() {
               text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}${sale.note ? ' · ' + sale.note : ''}`
             })
           ),
-          el('button', {
+          Number(sale.row) >= 75 ? el('button', {
             type: 'button',
             className: 'undo-btn',
             text: 'Annulla',
             onClick: () => handleUndoRemoteSale(sale)
-          })
+          }) : null
         )
       );
     }
@@ -1783,6 +1812,14 @@ function bindEvents() {
     renderActiveSaleCard();
   });
 
+  $('sale-price').addEventListener('input', (e) => {
+    const raw = e.target.value;
+    const value = raw === '' ? null : Number(raw);
+    uiState.unitPrice = value !== null && Number.isFinite(value) && value >= 0 && value <= 10000
+      ? value : null;
+    renderActiveSaleCard();
+  });
+
   $('sale-discount').addEventListener('input', (e) => {
     const val = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
     uiState.discount = val;
@@ -1916,51 +1953,6 @@ function bindEvents() {
       showToast(`Ping fallito: ${err.message}`, 'error');
     }
   });
-
-  const syncMarketCatBtn = $('btn-sync-market-catalog');
-  if (syncMarketCatBtn) {
-    syncMarketCatBtn.addEventListener('click', async () => {
-      const saved = store.getSettings();
-      const apiUrl = ($('input-api-url').value || saved.apiUrl || '').trim();
-      const pin = ($('input-api-pin').value || saved.pin || '').trim();
-
-      if (!isValidAppsScriptUrl(apiUrl) || !pin) {
-        showToast('Inserisci prima URL Apps Script (/exec) e PIN qui sopra.', 'error');
-        return;
-      }
-
-      syncMarketCatBtn.disabled = true;
-      const originalText = syncMarketCatBtn.textContent;
-      syncMarketCatBtn.textContent = 'Allineamento foglio in corso...';
-      try {
-        const res = await api.syncMarketCatalog(apiUrl, pin);
-        uiState.demoMode = false;
-        try {
-          localStorage.removeItem(DEMO_FLAG_KEY);
-        } catch (_) {}
-        store.saveSettings({ apiUrl, pin });
-        store.saveCatalogState({
-          products: res.products || [],
-          spreadsheetName: res.spreadsheetName || store.getCatalogState().spreadsheetName,
-          lastSync: res.timestamp || new Date().toISOString()
-        });
-        uiState.lastCatalogCheckAt = Date.now();
-        renderHeaderAndMarkets();
-        renderCatalog();
-        renderSettings();
-        const stats = res.sync || {};
-        showToast(
-          `Foglio allineato: ${stats.activeCount || (res.products || []).length} articoli mercatino attivi (${stats.insertedCount || 0} nuovi, ${stats.archivedCount || 0} nascosti).`,
-          'success'
-        );
-      } catch (err) {
-        showToast(`Allineamento fallito: ${err.message}`, 'error');
-      } finally {
-        syncMarketCatBtn.disabled = false;
-        syncMarketCatBtn.textContent = originalText;
-      }
-    });
-  }
 
   // Fallback scanner button finché non viene caricato il modulo scanner.js
   $('btn-toggle-scanner').addEventListener('click', async () => {
