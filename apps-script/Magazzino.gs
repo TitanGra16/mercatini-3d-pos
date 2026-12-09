@@ -54,6 +54,7 @@ function onOpen(e) {
   SpreadsheetApp.getUi()
     .createMenu('Inventía · Magazzino')
     .addItem('1 · Attiva / aggiorna', 'inventiaConfiguraMagazzino')
+    .addItem('Sincronizza nuovi articoli dal Catalogo', 'inventiaSincronizzaCatalogo')
     .addSeparator()
     .addItem('Verifica il magazzino', 'inventiaVerificaMagazzino')
     .addItem('Correggi la disponibilità reale', 'inventiaCorreggiDisponibilita')
@@ -70,6 +71,15 @@ function onEdit(e) {
   var range = e.range;
   var sheet = range.getSheet();
   var cfg = INVENTIA_MAG_CFG;
+  if (sheet.getName() === cfg.catalog && range.getLastRow() >= cfg.first &&
+      range.getColumn() <= 2 && range.getLastColumn() >= 1) {
+    try { inventiaCatalogoOnEdit_(e); }
+    catch (error) {
+      console.error('Inventía Catalogo onEdit: ' + String(error));
+      inventiaAvvisa_(e.source, 'Nuovo articolo non sincronizzato: ' + error.message);
+    }
+    return;
+  }
   if (sheet.getName() !== cfg.sheet ||
       range.getColumn() !== cfg.colInput || range.getNumColumns() !== 1 ||
       range.getRow() < cfg.first ||
