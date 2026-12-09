@@ -74,7 +74,7 @@ function doGet(e) {
         action: 'ping',
         schema: CONFIG.API_SCHEMA,
         txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
-      paidSaleReconciliationVersion: 1,
+        fastUndoVersion: isTxLedgerReady_(ss) ? 1 : 0,
         paidSaleReconciliationVersion: 1,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
@@ -163,10 +163,24 @@ function doPost(e) {
       });
     }
 
-    if (action === 'undoSale') {
+    if (action === 'undoSale' || action === 'undoSaleChecked') {
+      // undoSaleChecked è un'azione NUOVA: le vecchie versioni del backend
+      // la rifiutano. Il client può quindi inviarla subito senza ping iniziale.
+      // Entrambi i percorsi usano gli stessi controlli su txId/riga/codice.
       const undoResult = undoSale_(ss, payload);
       SpreadsheetApp.flush();
 
+      if (action === 'undoSaleChecked') {
+        // Non rileggere tutto il Catalogo e lo Storico dentro il lock:
+        // il client aggiornerà questi dati separatamente dopo la conferma.
+        return jsonResponse_({
+          ok: true,
+          action: 'undoSaleChecked',
+          timestamp: new Date().toISOString(),
+          undone: undoResult
+        });
+      }
+      // Vecchio protocollo conservato per i dispositivi non aggiornati.
       return jsonResponse_({
         ok: true,
         action: 'undoSale',

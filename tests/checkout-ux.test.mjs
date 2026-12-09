@@ -32,14 +32,18 @@ describe('Inventía — Cassa semplice e scontrino affidabile',()=>{
     assert.match(html,/Scontrino in corso/);
     assert.match(html,/Continua al pagamento/);
   });
-  it('scelta pagamento visibile solo nel dialogo e vendita singola secondaria',()=>{
+  it('pagamento unico per uno o più articoli, senza vendita singola separata',()=>{
     const html=read('docs/index.html');
     assert.match(html,/<dialog id="checkout-dialog"/);
     assert.match(html,/id="checkout-payment-primary"/);
     assert.match(html,/id="checkout-payment-secondary"/);
     assert.match(html,/id="checkout-total"/);
-    assert.match(html,/<details id="single-sale-details"/);
-    assert.match(html,/id="btn-single-checkout"/);
+    assert.doesNotMatch(html,/id="scan-mode-bar"/);
+    assert.doesNotMatch(html,/id="btn-mode-single"/);
+    assert.doesNotMatch(html,/id="btn-mode-burst"/);
+    assert.doesNotMatch(html,/id="btn-single-checkout"/);
+    assert.doesNotMatch(html,/<details id="single-sale-details"/);
+    assert.match(html,/Ogni prodotto toccato o QR letto aggiunge subito/);
     assert.match(html,/id="checkout-market"/);
     assert.match(html,/id="btn-back-checkout"/);
     assert.match(html,/id="btn-close-checkout"/);
@@ -50,13 +54,36 @@ describe('Inventía — Cassa semplice e scontrino affidabile',()=>{
     assert.match(js,/function closeCheckoutDialog\(\)/);
     assert.match(js,/onPay:\s*\(method\) =>/);
     assert.match(js,/handleCheckoutCart\(method\)/);
-    assert.match(js,/handleRecordSale\(method\)/);
+    assert.match(js,/handleBurstScanToCart\(product.code\)/);
+    assert.match(js,/export function onQrCodeDetected\(rawText\) \{\s*handleBurstScanToCart\(rawText\)/);
     assert.match(js,/openCheckoutDialog\('cart'\)/);
-    assert.match(js,/openCheckoutDialog\('single'\)/);
+    assert.doesNotMatch(js,/openCheckoutDialog\('single'\)/);
+    assert.match(js,/undoSaleFast\(/);
     assert.match(js,/checkout-dialog'\)\.addEventListener\('close'/);
     assert.doesNotMatch(js,/renderPaymentButtons\(\$\('cart-payment-primary'\)/);
     assert.doesNotMatch(js,/renderPaymentButtons\(\$\('payment-primary'\)/);
   });
+  it('singolo articolo entra direttamente nello stesso scontrino e può essere incassato',()=>{
+    const s=configuredStore();
+    assert.equal(s.getSettings().burstCartMode,true);
+    s.addToCart({code:'ART-001',qty:1,unitPrice:3});
+    assert.equal(computeCartTotals(s.getCart()).itemsCount,1);
+    const entries=s.checkoutCart({market:'Stiffe',payment:'Contanti'});
+    assert.equal(entries.length,1);
+    assert.equal(entries[0].qty,1);
+    assert.equal(s.getCart().items.length,0);
+  });
+
+  it('due tocchi dello stesso prodotto sommano le quantità, senza creare due pagamenti',()=>{
+    const s=configuredStore();
+    s.addToCart({code:'ART-001',qty:1,unitPrice:3});
+    s.addToCart({code:'ART-001',qty:1,unitPrice:3});
+    assert.equal(s.getCart().items.length,1);
+    assert.equal(s.getCart().items[0].qty,2);
+    assert.equal(computeCartTotals(s.getCart()).grandTotal,6);
+    assert.equal(s.checkoutCart({market:'Stiffe',payment:'POS / Carta'}).length,1);
+  });
+
   it('totale ed eventuale sconto corretti prima del pagamento',()=>{
     const s=configuredStore();
     s.addToCart({code:'ART-001',qty:2,unitPrice:3});
@@ -109,7 +136,7 @@ describe('Inventía — Cassa semplice e scontrino affidabile',()=>{
   });
   it('nuova cache aggiorna anche la PWA installata',()=>{
     const sw=read('docs/sw.js');
-    assert.match(sw,/mercatini-3d-pos-v17-offline-audit/);
+    assert.match(sw,/mercatini-3d-pos-v18-cassa-unica/);
     const html=read('docs/index.html');
     assert.match(html,/id="btn-floating-cart"/);
     assert.match(html,/floating-cart-cta">Apri</);

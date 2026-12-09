@@ -148,6 +148,6 @@ describe('Inventía — Coda locale protetta',()=>{
     assert.match(app,/saveQueueBackup\(store\.getPendingQueue\(\)\)/);
     assert.match(app,/store\.markPendingSyncErrors\(rejectedErrors\)/);
     assert.match(sw,/offline-vault\.js/);
-    assert.match(sw,/mercatini-3d-pos-v17-offline-audit/);
+    assert.match(sw,/mercatini-3d-pos-v18-cassa-unica/);
   });
 });

@@ -64,6 +64,6 @@ describe('Inventia POS v2 — controlli sicurezza',()=>{
    assert.match(html,/Content-Security-Policy/i);
    assert.match(api,/https:/);
    assert.match(sw,/Network-Only/i);
-   assert.match(sw,/mercatini-3d-pos-v17-offline-audit/);
+   assert.match(sw,/mercatini-3d-pos-v18-cassa-unica/);
  });
 });

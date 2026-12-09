@@ -75,3 +75,16 @@ Quando un articolo esiste nel Catalogo e una vendita `paidLocally:true` è già 
 Se il codice articolo non esiste più nel Catalogo, la vendita resta in coda con `PRODUCT_NOT_FOUND`, per evitare di inventare il costo di merce e dati non verificabili. Non cancellarla: recupera il codice e sincronizza di nuovo. Gli ID persistenti prevengono doppia registrazione anche quando la connessione cade dopo la scrittura.
 
 Il pulsante Rimuovi è disabilitato/assente per gli incassi sospesi: eventuali rettifiche e rimborsi richiedono un controllo esplicito, non una cancellazione locale.
+
+
+## v18 — attivazione annullamento rapido e Cassa a scontrino unico
+
+**Nessuna migrazione di tabelle o formule.** La nuova Cassa usa sempre Catalogo/QR → scontrino (anche con un articolo) → pagamento. La modifica dell'annullamento richiede il nuovo backend solo per ottenere la velocità massima:
+
+1. Assicurati che nessuno stia registrando vendite, poi crea un backup del gestionale.
+2. Nel foglio originale apri **Estensioni → Apps Script** e sostituisci **solo `Code.gs`** col codice di `Main/apps-script/Code.gs` dopo il merge della PR v18. Non modificare `Magazzino.gs`, `Transazioni POS [AUTO]` né la colonna N del Registro.
+3. Pubblica una **nuova versione** nel deployment esistente e conserva l'URL `/exec` e il PIN.
+4. Il `ping` deve mostrare `txLedgerVersion:1`, `paidSaleReconciliationVersion:1`, `fastUndoVersion:1`.
+5. Chiudi e riapri la PWA: la cache v18 aggiorna automaticamente l'interfaccia. Da Storico, gli annullamenti inviano una sola richiesta `undoSaleChecked`; la convalida del journal è identica al metodo precedente.
+
+La risposta rapida contiene solo `{ok:true,action:'undoSaleChecked',undone:{row,code,txId}}` e non le copie complete di `products`/`recentSales`: lo storico locale si aggiorna subito **dopo conferma**, le scorte vengono poi rilette dal foglio in secondo piano. Le vendite vecchie senza ID restano protette. Se si verifica un errore, la vendita non viene cancellata dall'app senza conferma del server.

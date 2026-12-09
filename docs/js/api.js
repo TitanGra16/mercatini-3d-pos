@@ -21,6 +21,7 @@ export function isValidAppsScriptUrl(rawUrl) {
 
 export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const doFetch = fetchFn || ((...args) => globalThis.fetch(...args));
+  let lastHandshake = null; // Solo RAM: versione backend già verificata.
 
   function ensureConfig(apiUrl, pin) {
     if (!isValidAppsScriptUrl(apiUrl)) {
@@ -75,6 +76,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     if (res.schema !== API_SCHEMA) {
       throw new Error('Backend precedente/non compatibile: aggiorna Code.gs e il deployment Apps Script.');
     }
+    lastHandshake = {url:cfg.url,pin:cfg.pin,data:res};
     return res;
   }
 
@@ -87,11 +89,18 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     return res;
   }
 
-  async function postAction(apiUrl, pin, bodyObj) {
+  async function postAction(apiUrl, pin, bodyObj, { skipPing = false } = {}) {
     const cfg = ensureConfig(apiUrl, pin);
-    const handshake = await ping(apiUrl, pin); // Blocco prima di qualsiasi scrittura.
-    if (bodyObj.action === 'undoSale' && handshake.txLedgerVersion !== 1) {
-      throw new Error('Backend non aggiornato per annullamenti sicuri: aggiorna il deployment Apps Script.');
+    // Solo l'azione undoSaleChecked è nuova e viene RIFIUTATA dai backend vecchi:
+    // nessun rischio di invocare un annullamento non verificato senza handshake.
+    if (skipPing && bodyObj.action !== 'undoSaleChecked') {
+      throw new Error('Invio diretto non ammesso per questa operazione.');
+    }
+    if (!skipPing) {
+      const handshake = await ping(apiUrl, pin);
+      if (bodyObj.action === 'undoSale' && handshake.txLedgerVersion !== 1) {
+        throw new Error('Backend non aggiornato per annullamenti sicuri: aggiorna il deployment Apps Script.');
+      }
     }
     return requestWithTimeout(cfg.url, {
       method: 'POST',
@@ -116,6 +125,46 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     return postAction(apiUrl, pin, { action: 'undoSale', row, code, txId });
   }
 
+  async function undoSaleFast(apiUrl, pin, { row, code, txId }) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(txId || ''))) {
+      throw new Error('Questa vendita non ha un ID verificabile e non può essere annullata.');
+    }
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    const expectedRow = Number(row);
+    if (!Number.isInteger(expectedRow) || expectedRow < 75 || !/^ART-\d{3,}$/.test(normalizedCode)) {
+      throw new Error('Riga o codice della vendita non validi.');
+    }
+    const cfg = ensureConfig(apiUrl,pin);
+    // La PWA normalmente conosce già il backend dal ping di avvio:
+    // se è ancora v16, usa subito il percorso compatibile senza POST inutile.
+    if (lastHandshake?.url === cfg.url && lastHandshake?.pin === cfg.pin &&
+        lastHandshake.data.fastUndoVersion !== 1) {
+      return undoSale(apiUrl,pin,{row:expectedRow,code:normalizedCode,txId});
+    }
+    try {
+      // Un solo POST, nessun ping + nessuna lettura del Catalogo sulla risposta.
+      const res = await postAction(apiUrl, pin,
+        { action: 'undoSaleChecked', row:expectedRow, code:normalizedCode, txId },
+        { skipPing: true });
+      // Non considerare riuscita una risposta ambigua / di un backend sconosciuto.
+      if (res.action !== 'undoSaleChecked' ||
+          res.undone?.row !== expectedRow ||
+          res.undone?.code !== normalizedCode ||
+          res.undone?.txId !== txId) {
+        throw new Error('Risposta annullamento non verificabile: aggiorna lo storico prima di riprovare.');
+      }
+      return res;
+    } catch (err) {
+      // Compatibilità temporanea con il backend v16: qui il ping di sicurezza
+      // RESTA obbligatorio per proteggere gli ID. Non ritentare altri errori:
+      // l'annullamento potrebbe già essere stato eseguito sul server.
+      if (/Azione non supportata:\s*undoSaleChecked/i.test(String(err?.message || ''))) {
+        return undoSale(apiUrl, pin, { row:expectedRow, code:normalizedCode, txId });
+      }
+      throw err;
+    }
+  }
+
   async function addMarket(apiUrl, pin, { name, date, place }) {
     return postAction(apiUrl, pin, { action: 'addMarket', name, date, place });
   }
@@ -129,6 +178,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     fetchBootstrap,
     recordSales,
     undoSale,
+    undoSaleFast,
     addMarket,
     syncMarketCatalog
   };

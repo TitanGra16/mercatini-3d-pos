@@ -57,11 +57,9 @@ export async function mountScanner() {
     scannerBox.classList.toggle('is-collapsed', !running);
     scannerPlaceholder.classList.toggle('hidden', running);
     scannerControls.classList.toggle('hidden', !running);
-    const burstBtn = document.getElementById('btn-mode-burst');
-    const isBurst = Boolean(burstBtn && burstBtn.classList.contains('is-active'));
     btnLabel.textContent = running
       ? 'Ferma scansione QR'
-      : (isBurst ? 'Avvia Raffica QR → Carrello' : 'Scansiona Codice QR');
+      : 'Scansiona QR e aggiungi +1';
     if (message) statusText.textContent = message;
     if (!running) {
       torchOn = false;

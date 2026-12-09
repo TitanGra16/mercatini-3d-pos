@@ -1,6 +1,6 @@
 # Inventía — Mercatini 3D POS v2
 
-Cassa PWA per mercatini e scambio dati con Google Sheets tramite Google Apps Script, con modalità offline, scansione QR, carrello, vendita singola e storico.
+Cassa PWA per mercatini e scambio dati con Google Sheets tramite Google Apps Script, con modalità offline, scansione QR, scontrino unico e storico.
 
 **Stato:** POS v2 con Catalogo, Magazzino, Cassa e stampa etichette già integrati. La protezione ID permanenti è in preparazione nella PR #5: deve essere attivata anche nel progetto Google Apps Script prima di poter essere usata sul foglio reale.
 
@@ -62,15 +62,15 @@ Se la Cassa è in **modalità Demo**, esci dalla Demo prima di stampare etichett
 ## Uso rapido della Cassa — Carrello semplice
 
 1. **Scegli il mercatino** in alto.
-2. **Tocca un prodotto** nel Catalogo o scansiona il QR, verifica quantità e prezzo, poi premi **Aggiungi allo scontrino**. Per aggiungere rapidamente un pezzo a ogni scansione, usa **Scansione rapida +1**.
+2. **Tocca un prodotto** nel Catalogo oppure scansiona il QR: viene aggiunto **direttamente 1 pezzo allo scontrino**. Ripeti per più pezzi, senza aprire una scheda articolo separata.
 3. **Apri lo scontrino** dalla barra in basso o dalla scheda Scontrino. Qui trovi tutti gli articoli, con `+`/`−` per quantità, prezzo unitario modificabile e totale.
 4. **Opzioni facoltative:** tocca *Sconto, note e resto* solo se serve; la schermata principale rimane pulita.
 5. Premi **Continua al pagamento**, controlla mercatino e totale, poi scegli **Contanti**, **POS / Carta** o un altro metodo. Il tap sul metodo registra la vendita oppure la conserva nella coda offline.
-6. La vendita singola senza carrello è ancora possibile: apri *Vuoi vendere soltanto questo articolo?* nella scheda prodotto.
+6. **Anche con un solo prodotto** usa lo stesso scontrino e lo stesso pulsante **Continua al pagamento**. Non c'è più una modalità di vendita singola.
 
 **Sicurezza operativa:** prima del pagamento devi inserire le quantità reali nel Magazzino. Prezzi mancanti, sconti eccessivi e scorte non contate bloccano il pagamento. Svuotare uno scontrino richiede conferma. Le transazioni sincronizzate sono registrate nel Registro Vendite dalla riga 75. Dopo la migrazione ID, ogni vendita ha anche un txId persistente in N e nel journal tecnico. Se la rete manca, la coda locale conserva i movimenti fino alla sincronizzazione, senza perderli o duplicarli tramite ID transazione.
 
-La nuova schermata usa lo stesso backend Apps Script v2 e non richiede un altro deployment; non modificare `Code.gs` o `Magazzino.gs` per il redesign della Cassa.
+Il scontrino unico usa lo stesso backend e **non richiede un nuovo deployment**. Solo per accelerare l'**annullamento** serve aggiornare `Code.gs` e pubblicare una nuova versione del deployment esistente; **non modificare `Magazzino.gs`**.
 
 ## Vendite offline e coda protetta (v16 · in attivazione)
 
@@ -87,3 +87,13 @@ Le code appartengono a **ciascun telefono**: per chiudere il mercatino controlla
 ### Nuovo deployment obbligatorio per la v16
 
 La modifica richiede il backend `Code.gs` con `paidSaleReconciliationVersion:1`. Prima di rendere pubblica la nuova PWA, copia il [Code.gs aggiornato](apps-script/Code.gs) nel progetto Apps Script collegato al foglio e rilascia **una nuova versione del deployment esistente**, senza modificare `Magazzino.gs`, URL e PIN. Il `ping` deve mostrare `paidSaleReconciliationVersion:1`; poi puoi unire la PR #6 in `Main`. Fino ad allora i dispositivi usano la versione precedente.
+
+
+## Cassa unificata — aggiunta rapida e annullamento (v18)
+
+- **Tocca un articolo** nel Catalogo o **leggi il suo QR**: aggiunge subito **1 pezzo allo scontrino**, anche se compri un solo articolo. Ripeti il tocco o la scansione per aggiungerne un altro. Non ci sono più modalità separate di selezione e vendita singola.
+- Apri **Scontrino in corso** per correggere quantità e prezzo unitario, scegliere eventuali sconti e note, e premere **Continua al pagamento**. I prezzi mancanti vanno inseriti nello scontrino: non vengono inventati.
+- Da **Storico → Annulla**, la Cassa chiede conferma e verifica **ID + codice + riga** prima di liberare la vendita. Il pulsante è disabilitato durante l'operazione per evitare tocchi doppi.
+- Il backend v18 espone l'azione protetta `undoSaleChecked`: un **solo POST** che risponde con l'ID confermato, senza attendere la rilettura di catalogo e storico. La Cassa aggiorna poi le scorte in modo asincrono.
+- Per sfruttare la velocità nuova occorre aggiornare **solo `Code.gs`** nel progetto Apps Script reale e rilasciare una **nuova versione del deployment esistente**, lasciando URL, PIN, `Magazzino.gs`, dati e formule invariati. Il ping deve contenere `fastUndoVersion:1`.
+- Se il backend non è ancora aggiornato, la Cassa continua a usare l'annullamento v16 con ping di sicurezza, senza cancellazioni meno controllate. L'app può quindi essere aggiornata anche prima del backend.
