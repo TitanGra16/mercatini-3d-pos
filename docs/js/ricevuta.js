@@ -58,6 +58,12 @@ function render(receipt) {
   $('date-time').textContent = dateTime(receipt.createdAt);
   $('market').textContent = receipt.market;
   $('payment').textContent = receipt.payment;
+  const fromQuote = receipt.kind === 'quote-manual';
+  $('quote-origin').hidden = !fromQuote;
+  $('source-quote-number').textContent = fromQuote ? (receipt.quoteNumber || '—') : '';
+  $('quote-client-name').textContent = fromQuote ? (receipt.clientName || '—') : '';
+  $('receipt-sheet').querySelector('h1').textContent = fromQuote
+    ? (receipt.businessName || 'Inventía') : 'Inventía';
   $('demo-watermark').hidden = !receipt.demo;
   const tbody = $('receipt-lines');
   tbody.replaceChildren();
@@ -69,6 +75,7 @@ function render(receipt) {
     const base = (line.code ? line.code + ' · ' : '') +
       formatQty(line.qty) + ' × ' + receiptEur(line.unitPriceCents);
     addElement(description, 'small', '', base);
+    if (line.detail) addElement(description, 'small', '', line.detail);
     if (line.discountCents > 0) {
       addElement(description, 'small', '', 'Sconto sulla voce: −' + receiptEur(line.discountCents));
     }
@@ -81,6 +88,11 @@ function render(receipt) {
   $('discount-wrap').hidden = !hasDiscount;
   $('discount').textContent = hasDiscount ? '−' + receiptEur(receipt.discountCents) : '';
   $('total').textContent = receiptEur(receipt.totalCents);
+  $('total-label').textContent = fromQuote ? 'TOTALE ORDINE' : 'TOTALE PAGATO';
+  $('manual-paid-wrap').hidden = !fromQuote;
+  $('manual-balance-wrap').hidden = !fromQuote;
+  $('manual-paid').textContent = fromQuote ? receiptEur(receipt.paidCents) : '';
+  $('manual-balance').textContent = fromQuote ? receiptEur(receipt.remainingCents) : '';
   const cash = receipt.cashReceivedCents !== null &&
     receipt.cashReceivedCents !== undefined && receipt.cashReceivedCents >= receipt.totalCents;
   $('cash-wrap').hidden = !cash;
@@ -91,6 +103,7 @@ function render(receipt) {
   const status = receiptStatus(receipt);
   const copy = {
     confermata: 'Vendita registrata nel gestionale · Copia di cortesia.',
+    manuale: 'Pagamento dichiarato manualmente dal venditore · NON registrato automaticamente nel POS o in Google Sheets.',
     in_attesa: 'Pagamento incassato sul dispositivo · Sincronizzazione con Google Sheets ancora da confermare.',
     demo: 'SIMULAZIONE DEMO · Nessuna vendita reale.',
     demo_offline: 'SIMULAZIONE DEMO OFFLINE · Nessuna vendita reale.',
