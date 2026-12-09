@@ -83,7 +83,7 @@ export function buildQuoteReceipt(draft, { payment, cashReceived = '' } = {}) {
   function charge(name, raw) {
     const value = cents(raw, name, {optional:true});
     if (value) {
-      lines.push({txId: id + '_' + lines.length, code:'',
+      lines.push({txId: id + '_extra_' + lines.length, code:'',
         name, detail:'', qty:1, unitPriceCents:value, rowGrossCents:value,
         discountCents:0, totalCents:value, confirmed:true, voided:false});
       gross += value;
