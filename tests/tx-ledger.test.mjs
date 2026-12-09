@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGasTestEnv } from './mocks/gas-mock.mjs';
+import { createApiClient } from '../docs/js/api.js';
 
 const PIN='482910';
 const sale=(id,change={})=>({
@@ -145,6 +146,43 @@ describe('Inventía — ID vendita permanenti / annullamento protetto',()=>{
     const r=post(e,[sale('tx_safe_row')]);
     assert.equal(r.inserted[0].row,76);
     assert.equal(v.getCellValue(75,2),'Appunti manuali');
+  });
+
+  it('ping segnala la funzione disponibile solo dopo setup tecnico',()=>{
+    const e=createGasTestEnv({journalReady:false});
+    assert.equal(e.callGet({pin:PIN,action:'ping'}).txLedgerVersion,0);
+    e.context.inventiaPreparaTransazioniPOS();
+    assert.equal(e.callGet({pin:PIN,action:'ping'}).txLedgerVersion,1);
+  });
+
+  it('frontend NON invia annullamenti a backend senza verifica degli ID', async()=>{
+    const methods=[];
+    const api=createApiClient({fetchFn:async(_url,opts)=>{
+      methods.push(opts.method);
+      return {status:200,text:async()=>JSON.stringify({ok:true,schema:'inventia-pos-v2',txLedgerVersion:0})};
+    }});
+    const url='https://script.google.com/macros/s/TEST_123/exec';
+    await assert.rejects(api.undoSale(url,PIN,{row:75,code:'ART-001',txId:'tx_valid'}),
+      /backend non aggiornato/i);
+    assert.deepEqual(methods,['GET']); // Nessun POST al backend vecchio.
+    await assert.rejects(api.undoSale(url,PIN,{row:75,code:'ART-001',txId:''}),/ID verificabile/i);
+    assert.deepEqual(methods,['GET']);
+  });
+
+  it('frontend passa il vero ID dopo il ping, con un solo GET',async()=>{
+    const methods=[],bodies=[];
+    const api=createApiClient({fetchFn:async(_url,opts)=>{
+      methods.push(opts.method);
+      if(opts.method==='POST')bodies.push(JSON.parse(opts.body));
+      return {status:200,text:async()=>JSON.stringify({
+        ok:true,schema:'inventia-pos-v2',txLedgerVersion:1,undone:{row:75}
+      })};
+    }});
+    const url='https://script.google.com/macros/s/TEST_123/exec';
+    await api.undoSale(url,PIN,{row:75,code:'ART-001',txId:'tx_valid'});
+    assert.deepEqual(methods,['GET','POST']);
+    assert.equal(bodies[0].txId,'tx_valid');
+    assert.equal(bodies[0].action,'undoSale');
   });
 
   it('vietato annullare una vendita v2 precedente senza ID permanente',()=>{
