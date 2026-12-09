@@ -8,6 +8,9 @@ export const RECEIPTS_LIMIT = 50;
 const TX_ID_PATTERN = /^[A-Za-z0-9_-]{1,90}$/;
 
 function eurosToCents(value) {
+  if (value === null || value === undefined || value === '') {
+    throw new Error('Prezzo non valido per la ricevuta.');
+  }
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0 || num > 1000000) {
     throw new Error('Prezzo non valido per la ricevuta.');
