@@ -34,6 +34,7 @@ const uiState = {
   searchQuery: '',
   isSyncing: false,
   isRecording: false,
+  rejectedQueueHold: false,
   isBackgroundRefreshing: false,
   lastCatalogCheckAt: 0,
   teamQrTimerId: null,
@@ -1176,6 +1177,7 @@ async function handleCheckoutCart(paymentMethod) {
     return;
   }
 
+  uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
   const totalPieces = entries.reduce((sum, e) => sum + (Number(e.qty) || 0), 0);
   uiState.cashGiven = '';
   uiState.lastBurstCode = null;
@@ -1239,6 +1241,7 @@ async function handleRecordSale(paymentMethod) {
     return;
   }
 
+  uiState.rejectedQueueHold = false;
   // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
   uiState.selectedCode = null;
   uiState.qty = 1;
@@ -1275,7 +1278,7 @@ async function handleRecordSale(paymentMethod) {
 }
 
 async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, silentAutoSync = false } = {}) {
-  if (uiState.isSyncing) return;
+  if (uiState.isSyncing || (silentAutoSync && uiState.rejectedQueueHold)) return;
   const settings = store.getSettings();
   const queue = store.getPendingQueue();
   if (queue.length === 0) {
@@ -1321,9 +1324,11 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     uiState.lastCatalogCheckAt = Date.now();
 
     if (rejectedErrors.length > 0) {
+      uiState.rejectedQueueHold = true;
       triggerFeedback('error');
-      showToast(`Non registrato: ${rejectedErrors[0].error}`, 'error');
+      showToast(`Vendita ancora in coda: ${rejectedErrors[0].error}. Controlla prima di ritentare.`, 'error');
     } else {
+      uiState.rejectedQueueHold = false;
       const msg = silentSuccessLabel && queue.length === expectedBatchCount
         ? silentSuccessLabel
         : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
@@ -1406,7 +1411,7 @@ async function runBackgroundStockRefresh() {
   if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) return;
 
   // Se ci sono vendite offline in coda e la rete è tornata, le invia e riceve già le giacenze fresche
-  if (store.getPendingQueue().length > 0) {
+  if (store.getPendingQueue().length > 0 && !uiState.rejectedQueueHold) {
     await syncPendingSales({ silentAutoSync: true });
     return;
   }
