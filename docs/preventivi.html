@@ -181,11 +181,9 @@
               <label class="field">IVA/imposte, solo se dovute (€)
                 <input id="tax-amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Non automatica">
               </label>
-              <label class="field">Acconto richiesto (€)
-                <input id="deposit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
-              </label>
+
               <label class="field">Modalità di pagamento
-                <input id="payment-terms" type="text" maxlength="200" placeholder="Es. acconto alla conferma, saldo al ritiro">
+                <input id="payment-terms" type="text" maxlength="200" placeholder="Es. pagamento completo alla consegna">
               </label>
               <label class="field full">Note e personalizzazioni
                 <textarea id="quote-notes" maxlength="1800" rows="3" placeholder="Materiali, colori, richieste, tempi di lavorazione..."></textarea>
@@ -250,8 +248,7 @@
               <div id="p-other-wrap" hidden><span>Altri addebiti</span><strong id="p-other"></strong></div>
               <div id="p-tax-wrap" hidden><span>Imposte / IVA</span><strong id="p-tax"></strong></div>
               <div class="grand-total"><span>TOTALE PREVENTIVO</span><strong id="p-total">0,00 €</strong></div>
-              <div id="p-deposit-wrap" hidden><span>Acconto richiesto</span><strong id="p-deposit"></strong></div>
-              <div id="p-balance-wrap" hidden><span>Saldo dopo acconto</span><strong id="p-balance"></strong></div>
+
             </div>
           </div>
           <footer class="paper-footer">
