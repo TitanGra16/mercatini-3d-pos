@@ -345,6 +345,23 @@ a:focus-visible {
   gap: 16px;
 }
 
+/* Evita che i banner di setup/demo appaiano dopo che la Cassa è già visibile:
+   il layout iniziale è stabilizzato prima di rivelare la sezione. */
+.app-shell.is-booting > .view-stack {
+  visibility: hidden;
+}
+.app-shell.is-booting::before {
+  content: "Apertura cassa…";
+  position: absolute;
+  top: 24px;
+  left: 16px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.app-shell { position: relative; }
+
+
 /* ==========================================================================
    Notice Banners (Demo & Setup)
    ========================================================================== */
