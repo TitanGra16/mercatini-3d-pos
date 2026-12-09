@@ -1348,6 +1348,7 @@ function handleClearCart() {
 async function handleCheckoutCart(paymentMethod) {
   if (uiState.isRecording) return;
   if (!ensureMarketSelected()) return;
+  uiState.isRecording = true;
 
   const settings = store.getSettings();
   let entries;
@@ -1360,12 +1361,15 @@ async function handleCheckoutCart(paymentMethod) {
       cartNote: $('cart-note').value
     });
   } catch (err) {
+    uiState.isRecording = false;
     showToast(err.message || 'Impossibile chiudere il carrello.', 'error');
     triggerFeedback('error');
     renderCartCard();
     return;
   }
 
+  const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
+  uiState.isRecording = false;
   uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
   const totalPieces = entries.reduce((sum, e) => sum + (Number(e.qty) || 0), 0);
   uiState.cashGiven = '';
@@ -1394,7 +1398,10 @@ async function handleCheckoutCart(paymentMethod) {
 
   const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   if (!canSendNow) {
-    showToast(`Scontrino salvato offline (${totalPieces} pezzi · ${paymentMethod}).`, 'default');
+    showToast(backupOk
+      ? `Incasso salvato offline (${totalPieces} pezzi). Resta in coda finché non è sincronizzato.`
+      : 'Incasso nella coda locale, ma copia aggiuntiva non disponibile: esporta la coda da Storico.',
+      backupOk ? 'default':'error');
     return;
   }
 
@@ -1407,6 +1414,7 @@ async function handleCheckoutCart(paymentMethod) {
 async function handleRecordSale(paymentMethod) {
   if (uiState.isRecording || !uiState.selectedCode) return;
   if (!ensureMarketSelected()) return;
+  uiState.isRecording = true;
 
   const settings = store.getSettings();
   const product = store.findProductByCode(uiState.selectedCode);
@@ -1424,12 +1432,15 @@ async function handleRecordSale(paymentMethod) {
       note: $('sale-note').value
     });
   } catch (err) {
+    uiState.isRecording = false;
     showToast(err.message || 'Quantità non disponibile.', 'error');
     triggerFeedback('error');
     renderActiveSaleCard();
     return;
   }
 
+  const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
+  uiState.isRecording = false;
   uiState.rejectedQueueHold = false;
   // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
   uiState.selectedCode = null;
@@ -1456,7 +1467,10 @@ async function handleRecordSale(paymentMethod) {
 
   const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   if (!canSendNow) {
-    showToast(`Salvato offline (${entry.code} · ${paymentMethod}). Sincronizza quando torna rete.`, 'default');
+    showToast(backupOk
+      ? `Incasso ${entry.code} salvato offline: sincronizzalo quando torna la rete.`
+      : 'Incasso nella coda locale, ma copia aggiuntiva non disponibile: esporta la coda da Storico.',
+      backupOk ? 'default':'error');
     return;
   }
 
@@ -1506,6 +1520,8 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
+    if (rejectedErrors.length) store.markPendingSyncErrors(rejectedErrors);
+    const backupOk = await saveOfflineRecoveryCopy();
     store.saveCatalogState({
       products: res.products,
       recentSales: res.recentSales
@@ -1515,13 +1531,20 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     if (rejectedErrors.length > 0) {
       uiState.rejectedQueueHold = true;
       triggerFeedback('error');
-      showToast(`Vendita ancora in coda: ${rejectedErrors[0].error}. Controlla prima di ritentare.`, 'error');
+      showToast(`Incasso ancora in coda: ${rejectedErrors[0].error}. Non cancellare: verifica prima di ritentare.`, 'error');
     } else {
       uiState.rejectedQueueHold = false;
-      const msg = silentSuccessLabel && queue.length === expectedBatchCount
-        ? silentSuccessLabel
-        : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
-      showToast(msg, 'success');
+      const warnings = Array.isArray(res.reconciliationWarnings)
+        ? res.reconciliationWarnings : [];
+      const msg = warnings.length
+        ? `${res.inserted.length} vendite registrate. ${warnings.length} scorte da verificare nel Registro.`
+        : silentSuccessLabel && queue.length === expectedBatchCount
+          ? silentSuccessLabel
+          : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
+      showToast(msg, warnings.length ? 'error':'success');
+    }
+    if (!backupOk && store.getPendingQueue().length>0 && !silentAutoSync) {
+      showToast('Coda salvata, ma copia di recupero non aggiornata: esportala da Storico.', 'error');
     }
   } catch (err) {
     if (!silentAutoSync) {
