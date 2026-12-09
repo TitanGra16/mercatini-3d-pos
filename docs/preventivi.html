@@ -38,10 +38,45 @@
         <label class="button button-outline file-upload" for="import-quote">Carica bozza</label>
         <input id="import-quote" type="file" accept=".json,application/json" hidden>
         <button id="print-quote" type="button" class="button button-primary">Stampa / PDF</button>
+        <button id="open-quote-receipt" type="button" class="button button-outline">Ricevuta da preventivo</button>
       </div>
     </section>
     <p class="privacy-note no-print">I dati del cliente restano sul dispositivo mentre compili: questa pagina non li invia a GitHub o a Google Sheets. La bozza viene salvata solo se premi «Salva bozza» e va custodita perché contiene contatti personali.</p>
     <div id="status-message" class="status-message no-print" role="status" aria-live="polite"></div>
+    <section id="quote-receipt-panel" class="panel quote-receipt-panel no-print" hidden aria-labelledby="quote-receipt-title">
+      <div class="panel-heading"><span class="step-number">05</span><h2 id="quote-receipt-title">Ricevuta collegata al preventivo</h2></div>
+      <p class="field-help">Questa funzione riprende articoli, confezioni regalo, personalizzazioni, prezzi e sconti dal preventivo. <strong>Usala solo se il pagamento è già avvenuto.</strong> La ricevuta è NON FISCALE e non registra automaticamente la vendita nel POS, nel Registro o nel Magazzino.</p>
+      <div class="form-grid">
+        <label class="field">Metodo del pagamento effettivo
+          <select id="quote-receipt-payment" required>
+            <option value="Contanti">Contanti</option>
+            <option value="POS / Carta">POS / Carta</option>
+            <option value="Satispay">Satispay</option>
+            <option value="Bonifico">Bonifico</option>
+            <option value="Altro">Altro</option>
+          </select>
+        </label>
+        <label class="field">Somma effettivamente incassata (€)
+          <input id="quote-receipt-paid" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="Totale o acconto effettivamente incassato">
+        </label>
+        <label class="field">Contanti ricevuti (€) · facoltativo
+          <input id="quote-receipt-cash" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Per calcolare il resto">
+        </label>
+        <div class="field quote-payment-summary" role="status">
+          <span>Totale da preventivo</span><strong id="quote-receipt-order-total">—</strong>
+          <span>Resterà da saldare</span><strong id="quote-receipt-balance">—</strong>
+        </div>
+        <label class="field full quote-receipt-confirm">
+          <span><input id="quote-receipt-confirmed" type="checkbox"> Confermo di aver realmente ricevuto l'importo indicato e di aver verificato il preventivo.</span>
+        </label>
+      </div>
+      <div class="toolbar quote-receipt-buttons">
+        <button id="close-quote-receipt" type="button" class="button button-outline">Annulla</button>
+        <button id="create-quote-receipt" type="button" class="button button-primary">Crea ricevuta non fiscale</button>
+      </div>
+      <p class="field-help">Il nome cliente sarà presente nella ricevuta e salvato localmente sul dispositivo; telefono, email, indirizzo e costi interni non vengono copiati. Per evitare duplicati, un preventivo già usato per una ricevuta deve essere verificato prima di emetterne un'altra.</p>
+    </section>
+
 
     <div class="workspace">
       <section class="editor no-print" aria-label="Compilazione preventivo">
