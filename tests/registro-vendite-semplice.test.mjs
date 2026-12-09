@@ -34,7 +34,9 @@ function makeEnv() {
     }
   };
   const cat={getLastRow:()=>8,getRange:()=>({getValues:()=>items})};
-  const ss={getId:()=> 'unit-test-sheet',getSheetByName:n=>n==='Registro Vendite'?sh:n==='Catalogo'?cat:null,
+  const ledger={getLastRow:()=>2,getRange:()=>({getValues:()=>[[new Date(),'TX-A','VENDITA',75,'ART-042']]})};
+  const ss={getId:()=> 'unit-test-sheet',
+    getSheetByName:n=>n==='Registro Vendite'?sh:n==='Catalogo'?cat:n==='Transazioni POS [AUTO]'?ledger:null,
     toast:()=>{}};
   set(307,1,'TOTALI');
   ['Data','Mercatino','Codice Articolo','Nome Articolo','Categoria',
@@ -94,6 +96,22 @@ describe('Inventía — Registro editabile e prezzi storici fissi',()=>{
     assert.equal(e.get(5,4),'Lettera Grande con Nome Personalizzato');
     assert.equal(e.get(5,7),'');
     assert.match(e.notes.get('5:7'),/PREZZO ASSENTE/);
+  });
+  it('codice di una vendita POS con ID viene ripristinato dal journal immutabile',()=>{
+    const e=makeEnv();
+    e.set(75,3,'ART-042');e.set(75,4,'Draghetto blu con ali Flexi');e.set(75,14,'TX-A');
+    e.edit(75,3,'ART-014','ART-042');
+    assert.equal(e.get(75,3),'ART-042');
+    assert.equal(e.get(75,4),'Draghetto blu con ali Flexi');
+  });
+  it('congelamento blocca codici riassegnati a prodotti diversi',()=>{
+    const e=makeEnv();
+    const row=[new Date(),'Bazzano','ART-042','Draghetto blu con ali Flexi',
+      'Mini Animali Articolati',1,3,0,3,0.1569,2.8431,'Contanti','',''];
+    const current={'ART-042':{name:'Lettera Grande con Nome Personalizzato 20 cm',
+      category:'Su Richiesta / Custom',price:12,unitCost:null}};
+    assert.match(e.sandbox.inventiaRvControllaChiusura_([row],5,current)[0],
+      /codice\/nome\/categoria/);
   });
   it('sigillatura rifiuta incasso incoerente e accetta importi verificati',()=>{
     const e=makeEnv();
