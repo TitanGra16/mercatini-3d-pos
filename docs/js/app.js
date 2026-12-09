@@ -401,8 +401,8 @@ function setBurstCartMode(enabled) {
   renderScanModeUi();
   showToast(
     burst
-      ? 'Raffica → Carrello attiva: ogni QR o tocco aggiunge subito +1!'
-      : 'Modalità Scheda singola attiva.'
+      ? 'Scansione rapida attiva: ogni lettura aggiunge 1 pezzo allo scontrino.'
+      : 'Selezione articolo attiva: scegli quantità e prezzo, poi aggiungi allo scontrino.'
   );
 }
 
@@ -421,7 +421,7 @@ function renderScanModeUi() {
 
   const btnLabel = $('scanner-btn-label');
   if (btnLabel && !cameraRunning) {
-    btnLabel.textContent = burst ? 'Avvia Raffica QR → Carrello' : 'Scansiona Codice QR';
+    btnLabel.textContent = burst ? 'Scansiona più articoli (+1)' : 'Scansiona QR';
   }
 
   const hint = $('scanner-status-text');
@@ -457,7 +457,7 @@ function renderScanModeUi() {
   if (showCheckout) {
     const piecesLabel = summary.itemsCount === 1 ? '1 pezzo' : `${summary.itemsCount} pezzi`;
     const pricePart = summary.grandTotal !== null ? ` · ${formatEur(summary.grandTotal)}` : '';
-    checkoutBtn.textContent = `Vai al pagamento (${piecesLabel}${pricePart})`;
+    checkoutBtn.textContent = `Apri scontrino (${piecesLabel}${pricePart})`;
   }
 }
 
@@ -530,7 +530,7 @@ function handleBurstScanToCart(rawCode) {
 
   const summary = computeCartTotals(store.getCart());
   const totalLabel = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'foglio';
-  const msg = `+1 ${product.name} · Carrello: ${summary.itemsCount} (${totalLabel})`;
+  const msg = `+1 ${product.name} · Scontrino: ${summary.itemsCount} (${totalLabel})`;
   flashScannerHud(msg, 'ok');
   showToast(msg, 'success');
   return true;
@@ -1185,7 +1185,7 @@ function handleAddToCart() {
   renderCartCard();
   renderCatalog();
   triggerFeedback('ok');
-  showToast(`Nel carrello: ${addedQty}× ${addedName}`, 'success');
+  showToast(`Aggiunto: ${addedQty}× ${addedName}. Apri lo scontrino per incassare.`, 'success');
 }
 
 function handleCartPriceChange(itemId, rawPrice) {
