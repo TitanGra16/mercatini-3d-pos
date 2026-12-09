@@ -23,7 +23,7 @@ function makeId() {
 export function normalizedQuoteKey(number) {
   return cleaned(number, 48).toLocaleLowerCase('it-IT');
 }
-export function buildQuoteReceipt(draft, { payment, paidAmount, cashReceived = '', alreadyPaidCents = 0 } = {}) {
+export function buildQuoteReceipt(draft, { payment, cashReceived = '' } = {}) {
   if (!draft || draft.format !== QUOTE_FORMAT || !draft.fields ||
       !Array.isArray(draft.lines) || draft.lines.length < 1 || draft.lines.length > MAX_LINES) {
     throw new Error('Preventivo mancante o non compatibile.');
@@ -93,12 +93,9 @@ export function buildQuoteReceipt(draft, { payment, paidAmount, cashReceived = '
   charge('Altri addebiti', fields['other-fees']);
   charge('IVA / imposte indicate nel preventivo', fields['tax-amount']);
   const orderTotalCents = gross - discount;
-  if (!Number.isSafeInteger(alreadyPaidCents) || alreadyPaidCents < 0 ||
-      alreadyPaidCents >= orderTotalCents) throw new Error('Il preventivo risulta già interamente saldato.');
-  const paidCents = cents(paidAmount, 'somma effettivamente incassata');
-  if (paidCents <= 0 || paidCents > orderTotalCents - alreadyPaidCents) {
-    throw new Error("L'importo incassato deve essere maggiore di zero e non superare il totale.");
-  }
+  if (orderTotalCents <= 0) throw new Error('Il totale preventivo deve essere maggiore di zero.');
+  // Il pagamento da preventivo è sempre per l'intero importo, mai un acconto.
+  const paidCents = orderTotalCents;
   let givenCents = null;
   if (/contant/i.test(method) && cashReceived !== '') {
     givenCents = cents(cashReceived, 'contanti ricevuti');
@@ -125,8 +122,7 @@ export function buildQuoteReceipt(draft, { payment, paidAmount, cashReceived = '
     discountCents: discount,
     totalCents: orderTotalCents,
     paidCents,
-    alreadyPaidCents,
-    remainingCents: orderTotalCents - alreadyPaidCents - paidCents,
+    remainingCents: 0,
     cashReceivedCents: givenCents,
     changeCents: givenCents === null ? null : givenCents - paidCents,
     // Nessun dato di contatto, nota operatore, costo unitario interno o margine.
