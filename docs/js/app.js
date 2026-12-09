@@ -340,7 +340,8 @@ function renderCatalog() {
   for (const product of filtered) {
     const subParts = [product.category, product.variant].filter(Boolean);
 
-    const isExhausted = getMaxPurchasableQty(product) === 0;
+    const isExhausted = getMaxPurchasableQty(product) === 0 ||
+      product.remaining === null || product.remaining === undefined;
 
     const itemBtn = el(
       'button',
@@ -509,7 +510,7 @@ function handleBurstScanToCart(rawCode) {
     });
   } catch (err) {
     triggerFeedback('error');
-    flashScannerHud(`Esaurito: ${product.name}`, 'error');
+    flashScannerHud(`Non disponibile: ${product.name}`, 'error');
     showToast(err.message || `Articolo ${code} esaurito.`, 'error');
     renderScanModeUi();
     return false;
@@ -556,7 +557,8 @@ function selectProduct(rawCode) {
   const maxQty = getMaxPurchasableQty(product);
 
   uiState.selectedCode = code;
-  uiState.qty = maxQty === 0 ? 0 : 1;
+  const stockCounted = product && product.remaining !== null && product.remaining !== undefined;
+  uiState.qty = !stockCounted || maxQty === 0 ? 0 : 1;
   uiState.unitPrice = product && product.price !== null && product.price !== undefined ? Number(product.price) : null;
   uiState.discount = 0;
   $('sale-discount').value = '0';
@@ -564,6 +566,9 @@ function selectProduct(rawCode) {
 
   if (!product) {
     showToast(`Codice ${code} non trovato nel catalogo in cache.`, 'error');
+    triggerFeedback('error');
+  } else if (product.remaining === null || product.remaining === undefined) {
+    showToast('Conta prima le scorte di ' + code + ' nel Magazzino.', 'error');
     triggerFeedback('error');
   } else if (maxQty === 0) {
     showToast(`Articolo ${code} esaurito (0 pezzi disponibili).`, 'error');
@@ -662,8 +667,10 @@ function renderActiveSaleCard() {
 
   const maxQty = getMaxPurchasableQty(product);
   const hasStockCap = product.remaining !== null && product.remaining !== undefined;
+  const stockNotCounted = !hasStockCap;
   const isExhausted = maxQty === 0;
-  uiState.qty = isExhausted ? 0 : Math.max(1, Math.min(uiState.qty, maxQty));
+  const cannotSell = isExhausted || stockNotCounted;
+  uiState.qty = cannotSell ? 0 : Math.max(1, Math.min(uiState.qty, maxQty));
 
   card.classList.remove('hidden');
   $('sale-code').textContent = product.code;
@@ -687,8 +694,8 @@ function renderActiveSaleCard() {
   if (priceField && document.activeElement !== priceField) {
     priceField.value = uiState.unitPrice === null ? '' : String(uiState.unitPrice);
   }
-  $('btn-qty-minus').disabled = isExhausted || uiState.qty <= 1;
-  $('btn-qty-plus').disabled = isExhausted || uiState.qty >= maxQty;
+  $('btn-qty-minus').disabled = cannotSell || uiState.qty <= 1;
+  $('btn-qty-plus').disabled = cannotSell || uiState.qty >= maxQty;
 
   document.querySelectorAll('#discount-chips .chip').forEach((chip) => {
     chip.classList.toggle('is-active', Number(chip.getAttribute('data-discount')) === uiState.discount);
@@ -705,7 +712,7 @@ function renderActiveSaleCard() {
 
   const addCartBtn = $('btn-add-to-cart');
   if (addCartBtn) {
-    addCartBtn.disabled = uiState.isRecording || isExhausted;
+    addCartBtn.disabled = uiState.isRecording || cannotSell;
     addCartBtn.classList.toggle('is-active-cart', hasCartItems);
   }
   const addCartLabel = $('add-to-cart-label');
@@ -717,18 +724,20 @@ function renderActiveSaleCard() {
 
   const payLabel = $('pay-section-label');
   if (payLabel) {
-    if (isExhausted) {
+    if (stockNotCounted) {
+      payLabel.textContent = 'Conta prima i pezzi nel Magazzino';
+    } else if (isExhausted) {
       payLabel.textContent = 'Articolo esaurito — 0 pezzi disponibili';
     } else if (hasCartItems) {
       payLabel.textContent = 'Oppure registra solo questo articolo a parte';
     } else {
       payLabel.textContent = 'Oppure tocca il pagamento per vendita singola immediata';
     }
-    payLabel.className = isExhausted ? 'pay-section-label is-exhausted' : 'pay-section-label';
+    payLabel.className = cannotSell ? 'pay-section-label is-exhausted' : 'pay-section-label';
   }
 
   renderPaymentButtons($('payment-primary'), $('payment-secondary'), {
-    disabled: uiState.isRecording || isExhausted || !priceReady,
+    disabled: uiState.isRecording || cannotSell || !priceReady,
     onPay: (method) => handleRecordSale(method)
   });
 }
@@ -1787,7 +1796,9 @@ function bindEvents() {
 
   function currentMaxQty() {
     if (!uiState.selectedCode) return 0;
-    return getMaxPurchasableQty(store.findProductByCode(uiState.selectedCode));
+    const product = store.findProductByCode(uiState.selectedCode);
+    if (!product || product.remaining === null || product.remaining === undefined) return 0;
+    return getMaxPurchasableQty(product);
   }
 
   $('btn-qty-minus').addEventListener('click', () => {
