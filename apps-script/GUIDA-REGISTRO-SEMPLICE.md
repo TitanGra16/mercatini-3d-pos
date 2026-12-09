@@ -10,6 +10,7 @@
 - Se F cambia e J è ancora un costo automatico, il costo viene adeguato alla nuova quantità. Se J è stato corretto manualmente, non viene sovrascritto dal successivo cambio di quantità.
 - **Codice inesistente**: non modifica gli altri campi; per modifiche singole ripristina il vecchio codice. **Articolo con prezzo assente**: lascia G vuota con un messaggio, non inventa un importo. Il Catalogo può cambiare e va sempre letto nella sua versione corrente.
 - La Cassa POS registra vendite con valori statici, non con prezzi collegati a formule. L'evento `onEdit` non scatta per scritture via Apps Script/API; la nuova automazione opera sulle modifiche **manuali**, senza cambiare `Code.gs`. <https://developers.google.com/apps-script/guides/triggers/installable>
+- **ECCEZIONE TECNICA INDISPENSABILE:** nelle vendite già registrate dal POS, quando la colonna **N contiene un ID transazione**, **non modificare direttamente il codice C**: il backend controlla un journal permanente e l'annullamento futuro smetterebbe di funzionare. Lo script ripristina automaticamente il codice del journal se viene modificato manualmente. Le rettifiche del codice di vendite POS vanno fatte con la procedura protetta di annullamento/riregistrazione, non con una correzione silenziosa della cella. Le vendite manuali senza ID e le altre colonne economiche delle vendite aperte rimangono modificabili.
 
 ## Prima di installare: elimina il precedente automatismo
 
@@ -58,7 +59,7 @@ Se vuoi riaggiornare una riga dove il codice già presente non è stato cambiato
 - Sostituisce le formule I e K del periodo congelato con **importi numerici fissi**, proteggendo le righe A:N. Il trigger prova a ripristinare dai valori archiviati modifiche accidentali, anche se il proprietario ignora una protezione.
 - Il nome/protezione è del solo periodo scelto; nuove vendite vengono aggiunte sotto l'ultima riga congelata e **prima della riga TOTALI**, senza spostare le vendite già registrate.
 
-Per rettificare dopo la chiusura usa **Inventía · Registro → Riapri registro congelato**: chiede conferma, elimina solo le protezioni create da questo modulo e lascia intatte le copie e le fotografie precedenti.
+Per rettificare dopo la chiusura usa **Inventía · Registro → Riapri registro congelato**: chiede conferma, elimina solo le protezioni create da questo modulo e lascia intatte le copie e le fotografie precedenti. Per le vendite POS con ID la riapertura ripristina le formule I/K, così il backend può nuovamente annullarle in modo protetto.
 
 **Non congelare fino alla riga 2000 quando le righe future sono ancora vuote.** Per esempio, se hai rivisto 70 vendite, congela fino alla 70.
 
