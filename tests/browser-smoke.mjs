@@ -40,7 +40,9 @@ try {
 
   // Effettua una vendita dimostrativa ONLINE, senza alcun endpoint Apps Script.
   await page.locator('#catalog-list .catalog-item').first().click();
-  await page.locator('#btn-add-to-cart').click();
+  assert.equal(await page.locator('#cart-card').isVisible(),true);
+  assert.equal(await page.locator('#active-sale-card').isVisible(),false);
+  assert.equal(await page.locator('#cart-count-pill').textContent(),'1 pezzo');
   await page.locator('#btn-cart-checkout').click();
   await page.locator('#checkout-dialog').waitFor({state:'visible'});
   await page.locator('#checkout-payment-primary button').first().click();
@@ -63,7 +65,9 @@ try {
 
   await context.setOffline(true);
   await page.locator('#catalog-list .catalog-item').first().click();
-  await page.locator('#btn-add-to-cart').click();
+  await page.locator('#btn-demo-scan').click(); // QR simulato: aggiunge un altro pezzo subito.
+  assert.equal(await page.locator('#cart-count-pill').textContent(),'2 pezzi');
+  assert.equal(await page.locator('#cart-card').isVisible(),true);
   await page.locator('#btn-cart-checkout').click();
   await page.locator('#checkout-dialog').waitFor({state:'visible'});
   await page.locator('#checkout-payment-primary button').first().click();
