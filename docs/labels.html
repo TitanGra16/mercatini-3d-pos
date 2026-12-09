@@ -31,18 +31,23 @@
               <path d="M12 2C12.6 8.2 13.8 9.4 20 10C13.8 10.6 12.6 11.8 12 18C11.4 11.8 10.2 10.6 4 10C10.2 9.4 11.4 8.2 12 2Z"/>
             </svg>
           </div>
-          <span class="brand-market">Cartellini QR · Offline</span>
+          <span class="brand-market">Etichette QR · Catalogo ART</span>
         </div>
       </div>
       <div class="topbar-actions">
         <a href="./index.html" class="btn btn-secondary btn-sm">Cassa</a>
-        <button id="btn-print" type="button" class="btn btn-primary btn-sm">Stampa / PDF</button>
+        <button id="btn-refresh-labels" type="button" class="btn btn-secondary btn-sm">Aggiorna catalogo</button>
+        <button id="btn-print" type="button" class="btn btn-primary btn-sm" disabled>Stampa / PDF</button>
       </div>
     </div>
   </header>
 
   <main class="labels-shell">
-    <section class="card no-print" aria-label="Filtri etichette">
+    <section class="card no-print labels-settings" aria-label="Impostazioni etichette">
+      <div id="labels-sync-status" class="labels-sync-status" role="status" aria-live="polite">
+        Verifica del catalogo salvato...
+      </div>
+      <p class="labels-help">I QR contengono il <strong>codice ART-xxx</strong> utilizzato dalla Cassa. Il prezzo, se presente, è quello del <strong>Catalogo</strong>, non quello scontato in vendita. Le scorte non vengono modificate.</p>
       <div class="labels-toolbar">
         <label class="field-label">
           Categoria
@@ -50,36 +55,52 @@
             <option value="Tutti">Tutte le categorie</option>
           </select>
         </label>
-
         <label class="field-label">
-          Cerca codice o nome
-          <input id="filter-search" type="search" class="text-field" placeholder="Es. 3D-001 o Bradipo">
+          Cerca codice o prodotto
+          <input id="filter-search" type="search" class="text-field" placeholder="Es. ART-001 o Bradipo" autocomplete="off">
         </label>
-
-        <label class="field-label field-compact">
-          Copie
-          <input id="input-copies" type="number" class="text-field" min="1" max="20" value="1">
-        </label>
-
         <label class="field-label field-medium">
-          Formato A4
+          Formato di stampa · A4
           <select id="select-size" class="select-field">
-            <option value="standard">Standard (4/riga)</option>
-            <option value="compact">Compatto (5/riga)</option>
+            <option value="standard">Standard (4 per riga)</option>
+            <option value="compact">Compatto (5 per riga)</option>
           </select>
         </label>
       </div>
-
       <div class="labels-options-bar">
         <label class="checkbox-inline">
           <input id="toggle-price" type="checkbox" checked>
-          <span>Mostra prezzo sul cartellino</span>
+          <span>Mostra prezzo, se disponibile</span>
         </label>
-        <span id="labels-summary" class="count-pill">0 etichette pronte</span>
+        <label class="checkbox-inline">
+          <input id="toggle-variant" type="checkbox">
+          <span>Mostra variante / colore</span>
+        </label>
       </div>
     </section>
 
-    <section id="labels-grid" class="labels-grid" aria-label="Anteprima etichette QR"></section>
+    <section class="card no-print labels-picker" aria-label="Articoli da stampare">
+      <div class="labels-picker-head">
+        <div>
+          <h2 class="labels-section-title">Scegli le etichette</h2>
+          <p class="labels-help">Seleziona gli articoli e imposta le <strong>copie per ciascuno</strong>. La ricerca non cancella le selezioni già fatte.</p>
+        </div>
+        <div class="labels-picker-actions">
+          <button id="btn-select-visible" type="button" class="btn btn-secondary btn-sm">Seleziona risultati</button>
+          <button id="btn-clear-selection" type="button" class="btn btn-secondary btn-sm">Deseleziona tutto</button>
+        </div>
+      </div>
+      <div id="labels-product-list" class="labels-product-list" aria-live="polite"></div>
+    </section>
+
+    <section class="labels-preview" aria-label="Anteprima etichette QR">
+      <div class="labels-preview-head no-print">
+        <h2 class="labels-section-title">Anteprima di stampa</h2>
+        <span id="labels-summary" class="count-pill">0 etichette selezionate</span>
+      </div>
+      <p id="labels-warning" class="labels-warning no-print" role="status" aria-live="polite"></p>
+      <div id="labels-grid" class="labels-grid"></div>
+    </section>
   </main>
 
   <script defer src="./vendor/qrcode.js"></script>
