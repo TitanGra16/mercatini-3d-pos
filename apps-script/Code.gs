@@ -15,6 +15,7 @@
  */
 
 const CONFIG = {
+  API_SCHEMA: 'inventia-pos-v2',
   SHEET_CATALOGO: 'Catalogo',
   SHEET_MAGAZZINO: 'Magazzino',
   CATALOGO_START_ROW: 6,
@@ -67,6 +68,7 @@ function doGet(e) {
       return jsonResponse_({
         ok: true,
         action: 'ping',
+        schema: CONFIG.API_SCHEMA,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
@@ -74,6 +76,7 @@ function doGet(e) {
 
     return jsonResponse_({
       ok: true,
+      schema: CONFIG.API_SCHEMA,
       timestamp: new Date().toISOString(),
       spreadsheetName: ss.getName(),
       products: readCatalog_(ss),
@@ -116,6 +119,10 @@ function doPost(e) {
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = String(payload.action || 'recordSales').trim();
+    // Impedisce alle copie/cache della vecchia PWA di scrivere nel foglio nuovo.
+    if (payload.clientSchema !== CONFIG.API_SCHEMA) {
+      return jsonResponse_({ok:false,error:'Versione della webapp incompatibile. Aggiorna la cassa prima di registrare dati.'});
+    }
 
     if (action === 'recordSales') {
       const salesList = Array.isArray(payload.sales)
