@@ -97,3 +97,17 @@ La modifica richiede il backend `Code.gs` con `paidSaleReconciliationVersion:1`.
 - Il backend v18 espone l'azione protetta `undoSaleChecked`: un **solo POST** che risponde con l'ID confermato, senza attendere la rilettura di catalogo e storico. La Cassa aggiorna poi le scorte in modo asincrono.
 - Per sfruttare la velocità nuova occorre aggiornare **solo `Code.gs`** nel progetto Apps Script reale e rilasciare una **nuova versione del deployment esistente**, lasciando URL, PIN, `Magazzino.gs`, dati e formule invariati. Il ping deve contenere `fastUndoVersion:1`.
 - Se il backend non è ancora aggiornato, la Cassa continua a usare l'annullamento v16 con ping di sicurezza, senza cancellazioni meno controllate. L'app può quindi essere aggiornata anche prima del backend.
+
+
+## Audit Lighthouse 9 dicembre 2026 — avvio stabile e filtri accessibili (v19)
+
+Lighthouse precedente: **Prestazioni 92, Accessibilità 94, Best practice 100, SEO 100**. Il dato più importante da migliorare era il **CLS 0,186**, oltre a un `role="tablist"` scorretto per pulsanti che filtrano il catalogo.
+
+- La sezione Cassa resta non visibile solo durante l'inizializzazione sincrona: il banner Demo/configurazione viene deciso **prima** che il contenuto venga mostrato. Un indicatore *Apertura cassa…* rimane visibile nel frattempo.
+- I filtri categoria sono un gruppo di normali pulsanti con stato `aria-pressed`: non sono schede/tab e non devono richiedere il pattern `tabpanel`.
+- `html5-qrcode.min.js` viene caricato quando si preme Avvia fotocamera e `qrcode.js` quando si chiede di mostrare il QR per il collega. **Entrambi rimangono nel precache del Service Worker**, per continuare a funzionare anche offline.
+- La cache PWA cambia in v19. Il browser test misura i layout shift prima del rendering, verifica gli attributi ARIA e che le librerie QR non blocchino l'avvio.
+
+**Limiti della piattaforma:** GitHub Pages gestisce i propri header `Cache-Control` (~10 minuti) e non permette di impostare liberamente header di sicurezza HTTP (COOP, `frame-ancestors`, HSTS, Trusted Types come header). Nessuna di queste segnalazioni è risolta con un meta tag o una falsa configurazione; per avere controllo completo servirebbe un host/CDN differente. La PWA usa già CSP meta restrittiva, HTTPS e cache offline propria. L'audit sperimentale «Navigazione agentica» non è una necessità di una Cassa privata.
+
+La percentuale Lighthouse resta indicativa: non dichiarare un punteggio aggiornato finché non viene eseguito un nuovo audit pubblico.
