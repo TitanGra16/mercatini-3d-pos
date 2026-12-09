@@ -49,7 +49,8 @@ const uiState = {
   demoMode: false,
   demoScanIndex: 0,
   checkoutMode: null,
-  lastOfflineBackupOk: null
+  lastOfflineBackupOk: null,
+  lastReceiptId: null
 };
 
 /* ============================================================================
@@ -108,9 +109,13 @@ function receiptHref(id) {
 function renderLastReceiptAction() {
   const panel = $('last-receipt-card');
   if (!panel) return;
-  const receipt = readReceipts(localStorage).find(item =>
-    item.demo === uiState.demoMode && !['annullata', 'non_verificabile'].includes(receiptStatus(item))
-  );
+  // Solo la vendita appena incassata in questa sessione viene proposta qui.
+  // Le ricevute più vecchie restano disponibili nello Storico, senza ambiguità.
+  const receipt = uiState.lastReceiptId
+    ? readReceipts(localStorage).find(item => item.id === uiState.lastReceiptId &&
+        item.demo === uiState.demoMode &&
+        !['annullata', 'non_verificabile'].includes(receiptStatus(item)))
+    : null;
   panel.classList.toggle('hidden', !receipt);
   if (!receipt) return;
   $('last-receipt-link').href = receiptHref(receipt.id);
@@ -125,9 +130,13 @@ function rememberReceipt(entries, { cashReceived = null } = {}) {
   try {
     const snapshot = buildReceipt(entries, { demo: uiState.demoMode, cashReceived });
     saveReceipt(localStorage, snapshot);
+    uiState.lastReceiptId = snapshot.id;
     renderLastReceiptAction();
     return true;
   } catch (error) {
+    // Non offrire la ricevuta PRECEDENTE se è fallito il salvataggio attuale.
+    uiState.lastReceiptId = null;
+    renderLastReceiptAction();
     // L'errore di stampa non può mai ripetere una vendita già incassata.
     showToast('Vendita incassata, ma copia per la ricevuta non salvata: ' +
       (error.message || 'archivio locale non disponibile'), 'error');
@@ -1212,6 +1221,7 @@ function enableDemoMode({ showFeedback = true } = {}) {
     return false;
   }
   uiState.demoMode = true;
+  uiState.lastReceiptId = null;
   store.clearPendingQueue();
   store.clearCart();
   store.saveCatalogState({
@@ -1244,6 +1254,7 @@ function exitDemoMode() {
     localStorage.removeItem(DEMO_BACKUP_KEY);
   } catch (_) {}
   uiState.demoMode = false;
+  uiState.lastReceiptId = null;
   // Queste righe riguardano SOLO eventuali scontrini e code dimostrativi.
   store.clearPendingQueue();
   store.clearCart();
