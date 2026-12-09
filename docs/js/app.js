@@ -1227,6 +1227,7 @@ function enableDemoMode({ showFeedback = true } = {}) {
   renderCatalog();
   renderActiveSaleCard();
   renderCartCard();
+  renderLastReceiptAction();
   if (uiState.activeView === 'history') renderHistory();
   if (showFeedback) {
     showToast('Modalità Demo attiva! Prova "Simula QR" o tocca un articolo.', 'success');
@@ -1853,6 +1854,7 @@ async function handleUndoRemoteSale(sale) {
     }
     const recentSales = state.recentSales.filter((s) => !(s.row === sale.row && s.code === sale.code));
     store.saveCatalogState({ products, recentSales });
+    if (sale.txId) updateReceiptRecords(voidReceiptLines, [sale.txId]);
     renderCatalog();
     renderHistory();
     showToast(`Demo: vendita ${sale.code} annullata.`, 'success');
@@ -1894,6 +1896,7 @@ async function handleUndoRemoteSale(sale) {
           !(Number(item.row) === Number(sale.row) && item.txId === sale.txId))
       });
     }
+    updateReceiptRecords(voidReceiptLines, [sale.txId]);
     renderCatalog();
     renderHistory();
     showToast(`Vendita ${sale.code} annullata. Scorte in aggiornamento.`, 'success');
@@ -1958,6 +1961,40 @@ function renderHistory() {
           )
         )
       );
+    }
+  }
+
+  // Solo ricevute dei pagamenti incassati dal dispositivo attuale.
+  const receiptsWrap = $('receipt-history-list');
+  if (receiptsWrap) {
+    clearNode(receiptsWrap);
+    const receipts = readReceipts(localStorage).filter(item => item.demo === uiState.demoMode);
+    if (!receipts.length) {
+      receiptsWrap.appendChild(el('div', {
+        className: 'empty-state',
+        text: 'Nessuna ricevuta salvata su questo telefono.'
+      }));
+    } else {
+      for (const receipt of receipts) {
+        const status = receiptStatus(receipt);
+        const invalid = status === 'annullata' || status === 'non_verificabile';
+        const label = status === 'confermata' ? 'Confermata su Google Sheets'
+          : status === 'in_attesa' ? 'Da sincronizzare / verificare'
+          : status === 'annullata' ? 'Annullata: non ristampabile'
+          : status === 'demo' || status === 'demo_offline' ? 'SIMULAZIONE'
+          : 'Stato non verificabile';
+        receiptsWrap.appendChild(el('div', { className: 'sale-log-item receipt-history-item' },
+          el('div', {},
+            el('strong', { text: receipt.reference + ' · ' + formatEur(receipt.totalCents / 100) }),
+            el('div', { className: 'sale-log-meta',
+              text: formatDateIt(receipt.date) + ' · ' + receipt.market +
+                ' · ' + receipt.lines.length + (receipt.lines.length === 1 ? ' voce' : ' voci') }),
+            el('div', { className: invalid ? 'pending-error-copy' : 'receipt-history-state', text: label })
+          ),
+          invalid ? el('span', { className: 'receipt-blocked-label', text: 'Bloccata' })
+            : el('a', { href: receiptHref(receipt.id), className: 'btn btn-secondary btn-sm', text: 'Ristampa' })
+        ));
+      }
     }
   }
 
@@ -2461,6 +2498,7 @@ function init() {
       renderCatalog();
       renderCartCard();
     }
+    renderLastReceiptAction();
     return;
   }
 
@@ -2471,6 +2509,7 @@ function init() {
   renderHeaderAndMarkets();
   renderCatalog();
   renderCartCard();
+  renderLastReceiptAction();
 
   if (navigator.onLine && hasRealConfig) {
     refreshBootstrap({ showFeedback: false });
