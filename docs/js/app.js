@@ -2381,7 +2381,10 @@ function init() {
     const existing = store.getCatalogState();
     // Se stavamo già usando la Demo, riaprila senza sovrascrivere il backup.
     uiState.demoMode = savedDemo;
-    if (existing.products.length === 0 || params.get('demo') === '1') {
+    // La query ?demo=1 serve ad avviare la Demo, NON ad azzerare la coda
+    // ogni volta che il telefono ricarica la pagina mentre è offline.
+    if (!savedDemo || (existing.products.length === 0 &&
+        store.getPendingQueue().length === 0)) {
       enableDemoMode({ showFeedback: false });
     } else {
       uiState.demoMode = true;
