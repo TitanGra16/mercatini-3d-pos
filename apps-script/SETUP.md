@@ -58,3 +58,20 @@ node --test tests/*.test.mjs
 ```
 
 I test includono ID duplicati nel medesimo batch, retry dopo perdita della risposta, conversione di vecchi ID, annullamento vincolato, riutilizzo sicuro della riga e assenza di scritture sulle vendite storiche.
+
+## Estensione v16 — incassi offline senza blocchi di magazzino
+
+Questa estensione si attiva solo quando il `ping` del deployment Apps Script espone `paidSaleReconciliationVersion:1`. È compatibile con lo schema `inventia-pos-v2` e con il journal degli ID persistenti già configurato.
+
+1. Prima di tutto fai un backup recente e prova su una COPIA del foglio, senza registrare transazioni fittizie sull'originale.
+2. Aggiorna **solo** `Code.gs` con il sorgente della PR #6. Conserva `Magazzino.gs` e la scheda nascosta `Transazioni POS [AUTO]`.
+3. Controlla la funzione `inventiaVerificaTransazioniPOS` (sola lettura) e `testLetturaCatalogo` (sola lettura).
+4. **Gestisci deployment → Modifica → Nuova versione → Esegui il deployment**. Stesso URL `/exec` e stesso PIN.
+5. Verifica `?action=ping` con il PIN esistente: deve esserci `paidSaleReconciliationVersion:1`.
+6. Poi integra PR #6 in `Main` e ricarica la PWA; verifica la Coda offline prima di vendere.
+
+Quando un articolo esiste nel Catalogo e una vendita `paidLocally:true` è già stata incassata, il backend registra nome/categoria/prezzo/costo e ID anche se la quantità disponibile non basta o il conteggio risulta mancante. In quel caso inserisce in `Registro Vendite!M` la nota **SCORTE DA VERIFICARE** e restituisce un array `reconciliationWarnings`. Le giacenze possono diventare negative; il loro stato sarà `Verificare` quando contate. È una differenza da sistemare con il conteggio fisico, NON un movimento da occultare.
+
+Se il codice articolo non esiste più nel Catalogo, la vendita resta in coda con `PRODUCT_NOT_FOUND`, per evitare di inventare il costo di merce e dati non verificabili. Non cancellarla: recupera il codice e sincronizza di nuovo. Gli ID persistenti prevengono doppia registrazione anche quando la connessione cade dopo la scrittura.
+
+Il pulsante Rimuovi è disabilitato/assente per gli incassi sospesi: eventuali rettifiche e rimborsi richiedono un controllo esplicito, non una cancellazione locale.
