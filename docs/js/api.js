@@ -131,7 +131,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     }
     const normalizedCode = String(code || '').trim().toUpperCase();
     const expectedRow = Number(row);
-    if (!Number.isInteger(expectedRow) || expectedRow < 75 || !/^ART-\\d{3,}$/.test(normalizedCode)) {
+    if (!Number.isInteger(expectedRow) || expectedRow < 75 || !/^ART-\d{3,}$/.test(normalizedCode)) {
       throw new Error('Riga o codice della vendita non validi.');
     }
     const cfg = ensureConfig(apiUrl,pin);
@@ -158,7 +158,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
       // Compatibilità temporanea con il backend v16: qui il ping di sicurezza
       // RESTA obbligatorio per proteggere gli ID. Non ritentare altri errori:
       // l'annullamento potrebbe già essere stato eseguito sul server.
-      if (/Azione non supportata:\\s*undoSaleChecked/i.test(String(err?.message || ''))) {
+      if (/Azione non supportata:\s*undoSaleChecked/i.test(String(err?.message || ''))) {
         return undoSale(apiUrl, pin, { row:expectedRow, code:normalizedCode, txId });
       }
       throw err;
