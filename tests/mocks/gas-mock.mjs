@@ -288,7 +288,7 @@ function parseInTz(str, timeZone) {
 
 export function createGasTestEnv({
   pin = '482910',
-  salesRows = 300,
+  salesRows = 303,
   locale = 'it_IT',
   spreadsheetTz = 'Europe/Rome',
   scriptTz = 'Europe/Rome'
@@ -296,13 +296,13 @@ export function createGasTestEnv({
   const sep = /^(en|ja|zh|ko)/i.test(locale) ? ',' : ';';
   const sheets = new Map();
 
-  // 1. Catalogo & Magazzino (righe 6..125, TOTALI a 126, 20 colonne A..T come il foglio originale)
-  const catalogo = new MockSheet('Catalogo & Magazzino', locale, 20);
+  // 1. Catalogo (righe 6..125, TOTALI a 126, 20 colonne A..T come il foglio originale)
+  const catalogo = new MockSheet('Catalogo', locale, 21);
   const sampleProducts = [
-    [6, '3D-001', 'Bradipo Articolato', 'Mini Animali Articolati', 'PLA', 'Grigio / Azzurro', 3, 9, 6, 3, 4, 'Ristampare'],
-    [7, '3D-002', 'Camaleonte Flexi', 'Mini Animali Articolati', 'PLA', 'Verde', 3, 12, 0, 12, 4, 'Disponibile'],
-    [8, '3D-003', 'Apina (BabyBee)', 'Mini Animali Articolati', 'PLA Silk / Multicolore', 'Giallo / Nero', '', '', 0, '', 4, 'Da inserire'],
-    [9, '3D-004', 'Squalo Articolato', 'Mini Animali Articolati', 'PLA', 'Blu', 3, 10, 0, 10, 4, 'Disponibile']
+    [6, 'ART-001', 'Bradipo Articolato', 'Mini Animali Articolati', 'PLA', 'Grigio / Azzurro', 3, 9, 6, 3, 4, 'Ristampare'],
+    [7, 'ART-002', 'Camaleonte Flexi', 'Mini Animali Articolati', 'PLA', 'Verde', 3, 12, 0, 12, 4, 'Disponibile'],
+    [8, 'ART-003', 'Apina (BabyBee)', 'Mini Animali Articolati', 'PLA Silk / Multicolore', 'Giallo / Nero', '', '', 0, '', 4, 'Da inserire'],
+    [9, 'ART-004', 'Squalo Articolato', 'Mini Animali Articolati', 'PLA', 'Blu', 3, 10, 0, 10, 4, 'Disponibile']
   ];
   for (const [r, code, name, cat, mat, variant, price, prod, sold, rem, minS, status] of sampleProducts) {
     catalogo.setCellValue(r, 1, code);
@@ -318,26 +318,42 @@ export function createGasTestEnv({
     catalogo.setCellValue(r, 14, rem);
     catalogo.setCellValue(r, 15, minS);
     catalogo.setCellValue(r, 16, status);
+    catalogo.setCellValue(r, 21, 'Sì');
   }
-  catalogo.setCellValue(126, 1, 'TOTALI');
-  sheets.set('Catalogo & Magazzino', catalogo);
+  catalogo.setCellValue(116, 1, 'TOTALI');
+  sheets.set('Catalogo', catalogo);
+
+  // Le scorte verificate sono SOLO nel nuovo Magazzino.
+  const magazzino = new MockSheet('Magazzino', locale, 10);
+  sampleProducts.forEach(([row,code,name,, , , , , ,remaining,min, status]) => {
+    magazzino.setCellValue(row,1,code);
+    magazzino.setCellValue(row,2,name);
+    if (remaining !== '') magazzino.setCellValue(row,3,remaining);
+    magazzino.setCellValue(row,5,0);
+    if (remaining !== '') magazzino.setCellValue(row,6,remaining);
+    magazzino.setCellValue(row,7,min);
+    magazzino.setCellValue(row,8,status);
+  });
+  sheets.set('Magazzino', magazzino);
 
   // 2. Registro Vendite (righe 5..(5+salesRows-1), TOTALI alla riga successiva)
   const vendite = new MockSheet('Registro Vendite', locale);
   const venditeEndRow = 5 + salesRows - 1;
   const venditeTotalRow = venditeEndRow + 1;
   for (let r = 5; r <= venditeEndRow; r++) {
-    vendite.setCellFormula(r, 4, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo & Magazzino'!$B$6:$B$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0)))`);
-    vendite.setCellFormula(r, 5, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo & Magazzino'!$C$6:$C$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0)))`);
-    vendite.setCellFormula(r, 7, `=IF(C${r}=""${sep}""${sep}N(INDEX('Catalogo & Magazzino'!$J$6:$J$125${sep}MATCH(C${r}${sep}'Catalogo & Magazzino'!$A$6:$A$125${sep}0))))`);
+    vendite.setCellFormula(r, 4, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo'!$B$6:$B$125${sep}MATCH(C${r}${sep}'Catalogo'!$A$6:$A$125${sep}0)))`);
+    vendite.setCellFormula(r, 5, `=IF(C${r}=""${sep}""${sep}INDEX('Catalogo'!$C$6:$C$125${sep}MATCH(C${r}${sep}'Catalogo'!$A$6:$A$125${sep}0)))`);
+    vendite.setCellFormula(r, 7, `=IF(C${r}=""${sep}""${sep}N(INDEX('Catalogo'!$J$6:$J$125${sep}MATCH(C${r}${sep}'Catalogo'!$A$6:$A$125${sep}0))))`);
     vendite.setCellFormula(r, 9, `=IF(C${r}=""${sep}""${sep}N(F${r})*N(G${r})-N(H${r}))`);
     vendite.setCellFormula(r, 10, `=IF(C${r}=""${sep}""${sep}N(F${r})*0.02)`);
     vendite.setCellFormula(r, 11, `=IF(C${r}=""${sep}""${sep}I${r}-J${r})`);
     vendite.validations.set(`${r}:12`, "'Costi & Parametri'!$F$6:$F$10");
   }
-  // Riga 5 già compilata come nel foglio reale
-  vendite.setCellValue(5, 3, '3D-001');
+  // Riga 5 storica: non deve MAI essere toccata dalle nuove registrazioni.
+  vendite.setCellValue(5, 3, 'ART-001');
+  vendite.setCellValue(5, 4, 'Bradipo Articolato');
   vendite.setCellValue(5, 6, 6);
+  vendite.setCellValue(5, 7, 3);
   vendite.setCellValue(5, 8, 0);
   vendite.setCellValue(5, 12, 'Contanti');
   vendite.setCellValue(venditeTotalRow, 1, 'TOTALI');
@@ -375,10 +391,10 @@ export function createGasTestEnv({
   // LockService mock con contatori per verificare rilascio garantito
   const lockStats = { acquired: 0, released: 0, currentlyHeld: false };
 
-  // Simula ricalcolo formule di Catalogo & Magazzino e Registro Vendite al flush()
+  // Simula ricalcolo formule di Catalogo e Registro Vendite al flush()
   function recalculateFormulas() {
     const prodByCode = new Map();
-    for (let r = 6; r <= 125; r++) {
+    for (let r = 6; r <= 115; r++) {
       const code = String(catalogo.getCellValue(r, 1) || '').trim().toUpperCase();
       if (code) {
         prodByCode.set(code, {
@@ -416,16 +432,16 @@ export function createGasTestEnv({
         if (fc === 4) vendite.cells.set(vendite.key(r, 4), info ? info.name : 'Codice non trovato');
         else if (fc === 5) vendite.cells.set(vendite.key(r, 5), info ? info.cat : '');
         else if (fc === 7) vendite.cells.set(vendite.key(r, 7), info ? info.price : 0);
-        else if (fc === 9) vendite.cells.set(vendite.key(r, 9), qty * (info ? info.price : 0) - disc);
+        else if (fc === 9) vendite.cells.set(vendite.key(r, 9), qty * Number(vendite.getCellValue(r,7) || 0) - disc);
         else if (fc === 10) vendite.cells.set(vendite.key(r, 10), qty * 0.02);
-        else if (fc === 11) vendite.cells.set(vendite.key(r, 11), (qty * (info ? info.price : 0) - disc) - qty * 0.02);
+        else if (fc === 11) vendite.cells.set(vendite.key(r, 11), Number(vendite.getCellValue(r,9) || 0) - Number(vendite.getCellValue(r,10) || 0));
       }
 
       if (!code) continue;
       const qty = Number(vendite.getCellValue(r, 6) || 0);
       soldByCode.set(code, (soldByCode.get(code) || 0) + qty);
     }
-    for (let r = 6; r <= 125; r++) {
+    for (let r = 6; r <= 115; r++) {
       const code = String(catalogo.getCellValue(r, 1) || '').trim().toUpperCase();
       if (!code) continue;
       const sold = soldByCode.get(code) || 0;
@@ -444,6 +460,28 @@ export function createGasTestEnv({
         if (!catalogo.getCellFormula(r, 16) || !hasInvalidLocaleSeparator(catalogo.getCellFormula(r, 16), locale)) {
           catalogo.cells.set(catalogo.key(r, 16), 'Da inserire');
         }
+      }
+    }
+    // Il registro nuove vendite modifica solo le scorte di Magazzino.
+    for (let r=6;r<=115;r++) {
+      const code=String(magazzino.getCellValue(r,1) || '');
+      if (!code) continue;
+      let soldNew=0;
+      for(let v=75;v<totalRow;v++) {
+        if (String(vendite.getCellValue(v,3) || '').toUpperCase()===code) {
+          soldNew+=Number(vendite.getCellValue(v,6) || 0);
+        }
+      }
+      magazzino.cells.set(magazzino.key(r,5),soldNew);
+      const count=magazzino.getCellValue(r,3);
+      if (count === '') {
+        magazzino.cells.set(magazzino.key(r,6),'');
+        magazzino.cells.set(magazzino.key(r,8),'Da contare');
+      } else {
+        const avail=Number(count)+Number(magazzino.getCellValue(r,9)||0)+Number(magazzino.getCellValue(r,10)||0)-soldNew;
+        magazzino.cells.set(magazzino.key(r,6),avail);
+        const minimum=Number(magazzino.getCellValue(r,7)||0);
+        magazzino.cells.set(magazzino.key(r,8),avail<0?'Verificare':avail===0?'Esaurito':avail<=minimum?'Ristampare':'Disponibile');
       }
     }
   }
@@ -531,7 +569,7 @@ export function createGasTestEnv({
   function callPost(payloadObjOrRaw) {
     const contents = typeof payloadObjOrRaw === 'string'
       ? payloadObjOrRaw
-      : JSON.stringify(payloadObjOrRaw);
+      : JSON.stringify({clientSchema:'inventia-pos-v2',...payloadObjOrRaw});
     const res = context.doPost({ postData: { contents } });
     return JSON.parse(res.getContent());
   }

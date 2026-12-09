@@ -27,12 +27,14 @@ const uiState = {
   activeView: 'pos',
   selectedCode: null,
   qty: 1,
+  unitPrice: null,
   discount: 0,
   cashGiven: '',
   selectedCategory: 'Tutti',
   searchQuery: '',
   isSyncing: false,
   isRecording: false,
+  rejectedQueueHold: false,
   isBackgroundRefreshing: false,
   lastCatalogCheckAt: 0,
   teamQrTimerId: null,
@@ -339,7 +341,8 @@ function renderCatalog() {
   for (const product of filtered) {
     const subParts = [product.category, product.variant].filter(Boolean);
 
-    const isExhausted = getMaxPurchasableQty(product) === 0;
+    const isExhausted = getMaxPurchasableQty(product) === 0 ||
+      product.remaining === null || product.remaining === undefined;
 
     const itemBtn = el(
       'button',
@@ -508,7 +511,7 @@ function handleBurstScanToCart(rawCode) {
     });
   } catch (err) {
     triggerFeedback('error');
-    flashScannerHud(`Esaurito: ${product.name}`, 'error');
+    flashScannerHud(`Non disponibile: ${product.name}`, 'error');
     showToast(err.message || `Articolo ${code} esaurito.`, 'error');
     renderScanModeUi();
     return false;
@@ -555,13 +558,18 @@ function selectProduct(rawCode) {
   const maxQty = getMaxPurchasableQty(product);
 
   uiState.selectedCode = code;
-  uiState.qty = maxQty === 0 ? 0 : 1;
+  const stockCounted = product && product.remaining !== null && product.remaining !== undefined;
+  uiState.qty = !stockCounted || maxQty === 0 ? 0 : 1;
+  uiState.unitPrice = product && product.price !== null && product.price !== undefined ? Number(product.price) : null;
   uiState.discount = 0;
   $('sale-discount').value = '0';
   $('sale-note').value = '';
 
   if (!product) {
     showToast(`Codice ${code} non trovato nel catalogo in cache.`, 'error');
+    triggerFeedback('error');
+  } else if (product.remaining === null || product.remaining === undefined) {
+    showToast('Conta prima le scorte di ' + code + ' nel Magazzino.', 'error');
     triggerFeedback('error');
   } else if (maxQty === 0) {
     showToast(`Articolo ${code} esaurito (0 pezzi disponibili).`, 'error');
@@ -660,8 +668,10 @@ function renderActiveSaleCard() {
 
   const maxQty = getMaxPurchasableQty(product);
   const hasStockCap = product.remaining !== null && product.remaining !== undefined;
+  const stockNotCounted = !hasStockCap;
   const isExhausted = maxQty === 0;
-  uiState.qty = isExhausted ? 0 : Math.max(1, Math.min(uiState.qty, maxQty));
+  const cannotSell = isExhausted || stockNotCounted;
+  uiState.qty = cannotSell ? 0 : Math.max(1, Math.min(uiState.qty, maxQty));
 
   card.classList.remove('hidden');
   $('sale-code').textContent = product.code;
@@ -681,15 +691,21 @@ function renderActiveSaleCard() {
     qtyLabel.textContent = hasStockCap ? `Quantità (max ${maxQty})` : 'Quantità';
   }
   $('sale-qty').textContent = String(uiState.qty);
-  $('btn-qty-minus').disabled = isExhausted || uiState.qty <= 1;
-  $('btn-qty-plus').disabled = isExhausted || uiState.qty >= maxQty;
+  const priceField = $('sale-price');
+  if (priceField && document.activeElement !== priceField) {
+    priceField.value = uiState.unitPrice === null ? '' : String(uiState.unitPrice);
+  }
+  $('btn-qty-minus').disabled = cannotSell || uiState.qty <= 1;
+  $('btn-qty-plus').disabled = cannotSell || uiState.qty >= maxQty;
 
   document.querySelectorAll('#discount-chips .chip').forEach((chip) => {
     chip.classList.toggle('is-active', Number(chip.getAttribute('data-discount')) === uiState.discount);
   });
 
-  const total = computeSaleTotal(product.price, uiState.qty, uiState.discount);
-  $('sale-total').textContent = total !== null ? formatEur(total) : 'Calcolato sul foglio';
+  const total = computeSaleTotal(uiState.unitPrice, uiState.qty, uiState.discount);
+  const priceReady = uiState.unitPrice !== null && Number.isFinite(uiState.unitPrice) &&
+    uiState.unitPrice >= 0 && uiState.discount <= Math.round(uiState.unitPrice * uiState.qty * 100) / 100;
+  $('sale-total').textContent = priceReady && total !== null ? formatEur(total) : 'Inserisci prezzo / controlla sconto';
 
   const cart = store.getCart();
   const cartSummary = computeCartTotals(cart);
@@ -697,7 +713,7 @@ function renderActiveSaleCard() {
 
   const addCartBtn = $('btn-add-to-cart');
   if (addCartBtn) {
-    addCartBtn.disabled = uiState.isRecording || isExhausted;
+    addCartBtn.disabled = uiState.isRecording || cannotSell;
     addCartBtn.classList.toggle('is-active-cart', hasCartItems);
   }
   const addCartLabel = $('add-to-cart-label');
@@ -709,18 +725,20 @@ function renderActiveSaleCard() {
 
   const payLabel = $('pay-section-label');
   if (payLabel) {
-    if (isExhausted) {
+    if (stockNotCounted) {
+      payLabel.textContent = 'Conta prima i pezzi nel Magazzino';
+    } else if (isExhausted) {
       payLabel.textContent = 'Articolo esaurito — 0 pezzi disponibili';
     } else if (hasCartItems) {
       payLabel.textContent = 'Oppure registra solo questo articolo a parte';
     } else {
       payLabel.textContent = 'Oppure tocca il pagamento per vendita singola immediata';
     }
-    payLabel.className = isExhausted ? 'pay-section-label is-exhausted' : 'pay-section-label';
+    payLabel.className = cannotSell ? 'pay-section-label is-exhausted' : 'pay-section-label';
   }
 
   renderPaymentButtons($('payment-primary'), $('payment-secondary'), {
-    disabled: uiState.isRecording || isExhausted,
+    disabled: uiState.isRecording || cannotSell || !priceReady,
     onPay: (method) => handleRecordSale(method)
   });
 }
@@ -870,7 +888,17 @@ function renderCartCard() {
             el('span', { className: 'cart-item-code', text: item.code }),
             el('span', { className: 'cart-item-name', text: item.productName || item.code })
           ),
-          el('div', { className: 'cart-item-sub', text: subDetails })
+          el('div', { className: 'cart-item-sub', text: subDetails }),
+          el('label', { className: 'cart-price-label' },
+            'Prezzo unitario (€)',
+            el('input', {
+              type: 'number', min: '0', max: '10000', step: '0.01',
+              inputmode: 'decimal', className: 'text-field cart-price-input',
+              value: item.unitPrice === null || item.unitPrice === undefined ? '' : String(item.unitPrice),
+              'aria-label': 'Prezzo unitario ' + item.code,
+              onChange: (event) => handleCartPriceChange(item.id, event.target.value)
+            })
+          )
         ),
         el(
           'div',
@@ -940,13 +968,13 @@ function renderCartCard() {
 
   $('cart-total').textContent = summary.grandTotal !== null
     ? formatEur(summary.grandTotal)
-    : 'Calcolato sul foglio';
+    : 'Completa tutti i prezzi / sconti';
 
   renderCashChange(summary.grandTotal);
   renderScanModeUi();
 
   renderPaymentButtons($('cart-payment-primary'), $('cart-payment-secondary'), {
-    disabled: uiState.isRecording,
+    disabled: uiState.isRecording || summary.grandTotal === null || summary.hasUnknownPrice,
     onPay: (method) => handleCheckoutCart(method)
   });
 }
@@ -1024,7 +1052,7 @@ function applyDemoSales(salesEntries) {
       prod.sold = (Number(prod.sold) || 0) + entry.qty;
     }
 
-    const unitPrice = prod ? prod.price : entry.unitPrice;
+    const unitPrice = entry.unitPrice;
     const total = computeSaleTotal(unitPrice, entry.qty, entry.discount) || 0;
     recentSales.unshift({
       row: nextRow++,
@@ -1058,7 +1086,7 @@ function handleAddToCart() {
     store.addToCart({
       code: uiState.selectedCode,
       productName: addedName,
-      unitPrice: product ? product.price : null,
+      unitPrice: uiState.unitPrice,
       qty: addedQty,
       discount: uiState.discount,
       note: $('sale-note').value
@@ -1072,12 +1100,23 @@ function handleAddToCart() {
 
   uiState.selectedCode = null;
   uiState.qty = 1;
+  uiState.unitPrice = null;
   uiState.discount = 0;
   renderActiveSaleCard();
   renderCartCard();
   renderCatalog();
   triggerFeedback('ok');
   showToast(`Nel carrello: ${addedQty}× ${addedName}`, 'success');
+}
+
+function handleCartPriceChange(itemId, rawPrice) {
+  try {
+    store.updateCartItemPrice(itemId, rawPrice);
+  } catch (err) {
+    showToast(err.message || 'Prezzo non valido.', 'error');
+    triggerFeedback('error');
+  }
+  renderCartCard();
 }
 
 function handleCartQtyChange(itemId, nextQty) {
@@ -1138,6 +1177,7 @@ async function handleCheckoutCart(paymentMethod) {
     return;
   }
 
+  uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
   const totalPieces = entries.reduce((sum, e) => sum + (Number(e.qty) || 0), 0);
   uiState.cashGiven = '';
   uiState.lastBurstCode = null;
@@ -1188,7 +1228,7 @@ async function handleRecordSale(paymentMethod) {
       market: settings.activeMarket,
       code: uiState.selectedCode,
       productName: product ? product.name : uiState.selectedCode,
-      unitPrice: product ? product.price : null,
+      unitPrice: uiState.unitPrice,
       qty: uiState.qty,
       discount: uiState.discount,
       payment: paymentMethod,
@@ -1201,6 +1241,7 @@ async function handleRecordSale(paymentMethod) {
     return;
   }
 
+  uiState.rejectedQueueHold = false;
   // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
   uiState.selectedCode = null;
   uiState.qty = 1;
@@ -1237,7 +1278,7 @@ async function handleRecordSale(paymentMethod) {
 }
 
 async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, silentAutoSync = false } = {}) {
-  if (uiState.isSyncing) return;
+  if (uiState.isSyncing || (silentAutoSync && uiState.rejectedQueueHold)) return;
   const settings = store.getSettings();
   const queue = store.getPendingQueue();
   if (queue.length === 0) {
@@ -1269,10 +1310,10 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
   try {
     const res = await api.recordSales(settings.apiUrl, settings.pin, queue);
     const rejectedErrors = Array.isArray(res.errors) ? res.errors : [];
+    // Le vendite rifiutate rimangono in coda, visibili e recuperabili.
     const doneIds = [
       ...(res.inserted || []).map((x) => x.txId),
-      ...(res.skippedDuplicates || []).map((x) => x.txId),
-      ...rejectedErrors.map((x) => x.txId)
+      ...(res.skippedDuplicates || []).map((x) => x.txId)
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
@@ -1283,9 +1324,11 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     uiState.lastCatalogCheckAt = Date.now();
 
     if (rejectedErrors.length > 0) {
+      uiState.rejectedQueueHold = true;
       triggerFeedback('error');
-      showToast(`Non registrato: ${rejectedErrors[0].error}`, 'error');
+      showToast(`Vendita ancora in coda: ${rejectedErrors[0].error}. Controlla prima di ritentare.`, 'error');
     } else {
+      uiState.rejectedQueueHold = false;
       const msg = silentSuccessLabel && queue.length === expectedBatchCount
         ? silentSuccessLabel
         : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
@@ -1368,7 +1411,7 @@ async function runBackgroundStockRefresh() {
   if (!isValidAppsScriptUrl(settings.apiUrl) || !settings.pin) return;
 
   // Se ci sono vendite offline in coda e la rete è tornata, le invia e riceve già le giacenze fresche
-  if (store.getPendingQueue().length > 0) {
+  if (store.getPendingQueue().length > 0 && !uiState.rejectedQueueHold) {
     await syncPendingSales({ silentAutoSync: true });
     return;
   }
@@ -1597,12 +1640,12 @@ function renderHistory() {
               text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}${sale.note ? ' · ' + sale.note : ''}`
             })
           ),
-          el('button', {
+          Number(sale.row) >= 75 ? el('button', {
             type: 'button',
             className: 'undo-btn',
             text: 'Annulla',
             onClick: () => handleUndoRemoteSale(sale)
-          })
+          }) : null
         )
       );
     }
@@ -1758,7 +1801,9 @@ function bindEvents() {
 
   function currentMaxQty() {
     if (!uiState.selectedCode) return 0;
-    return getMaxPurchasableQty(store.findProductByCode(uiState.selectedCode));
+    const product = store.findProductByCode(uiState.selectedCode);
+    if (!product || product.remaining === null || product.remaining === undefined) return 0;
+    return getMaxPurchasableQty(product);
   }
 
   $('btn-qty-minus').addEventListener('click', () => {
@@ -1780,6 +1825,14 @@ function bindEvents() {
     } else {
       uiState.qty = uiState.qty + 1;
     }
+    renderActiveSaleCard();
+  });
+
+  $('sale-price').addEventListener('input', (e) => {
+    const raw = e.target.value;
+    const value = raw === '' ? null : Number(raw);
+    uiState.unitPrice = value !== null && Number.isFinite(value) && value >= 0 && value <= 10000
+      ? value : null;
     renderActiveSaleCard();
   });
 
@@ -1916,51 +1969,6 @@ function bindEvents() {
       showToast(`Ping fallito: ${err.message}`, 'error');
     }
   });
-
-  const syncMarketCatBtn = $('btn-sync-market-catalog');
-  if (syncMarketCatBtn) {
-    syncMarketCatBtn.addEventListener('click', async () => {
-      const saved = store.getSettings();
-      const apiUrl = ($('input-api-url').value || saved.apiUrl || '').trim();
-      const pin = ($('input-api-pin').value || saved.pin || '').trim();
-
-      if (!isValidAppsScriptUrl(apiUrl) || !pin) {
-        showToast('Inserisci prima URL Apps Script (/exec) e PIN qui sopra.', 'error');
-        return;
-      }
-
-      syncMarketCatBtn.disabled = true;
-      const originalText = syncMarketCatBtn.textContent;
-      syncMarketCatBtn.textContent = 'Allineamento foglio in corso...';
-      try {
-        const res = await api.syncMarketCatalog(apiUrl, pin);
-        uiState.demoMode = false;
-        try {
-          localStorage.removeItem(DEMO_FLAG_KEY);
-        } catch (_) {}
-        store.saveSettings({ apiUrl, pin });
-        store.saveCatalogState({
-          products: res.products || [],
-          spreadsheetName: res.spreadsheetName || store.getCatalogState().spreadsheetName,
-          lastSync: res.timestamp || new Date().toISOString()
-        });
-        uiState.lastCatalogCheckAt = Date.now();
-        renderHeaderAndMarkets();
-        renderCatalog();
-        renderSettings();
-        const stats = res.sync || {};
-        showToast(
-          `Foglio allineato: ${stats.activeCount || (res.products || []).length} articoli mercatino attivi (${stats.insertedCount || 0} nuovi, ${stats.archivedCount || 0} nascosti).`,
-          'success'
-        );
-      } catch (err) {
-        showToast(`Allineamento fallito: ${err.message}`, 'error');
-      } finally {
-        syncMarketCatBtn.disabled = false;
-        syncMarketCatBtn.textContent = originalText;
-      }
-    });
-  }
 
   // Fallback scanner button finché non viene caricato il modulo scanner.js
   $('btn-toggle-scanner').addEventListener('click', async () => {

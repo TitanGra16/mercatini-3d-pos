@@ -1,8 +1,8 @@
 /**
  * Mercatini 3D — Backend Google Apps Script
  * Calibrato sul foglio "Gestione Mercatini 3D":
- *  - Catalogo & Magazzino : righe 6..125 (TOTALI a riga 126)
- *  - Registro Vendite     : righe 5..304 (TOTALI a riga 305)
+ *  - Catalogo : righe 6..115 (TOTALI riga 116); Magazzino righe 6..115
+ *  - Registro Vendite : storico 5..74, vendite nuove da 75 (TOTALI iniziale riga 308)
  *  - Mercatini & Spese    : righe 5..44  (TOTALI MERCATINI a riga 45)
  *  - Costi & Parametri    : metodi pagamento in F6:F10
  *
@@ -15,13 +15,16 @@
  */
 
 const CONFIG = {
-  SHEET_CATALOGO: 'Catalogo & Magazzino',
+  API_SCHEMA: 'inventia-pos-v2',
+  SHEET_CATALOGO: 'Catalogo',
+  SHEET_MAGAZZINO: 'Magazzino',
   CATALOGO_START_ROW: 6,
   CATALOGO_TOTAL_LABEL: 'TOTALI',
   CATALOGO_MARKET_COL: 21, // Colonna U: "Mercatino" ("Sì" / "No")
 
   SHEET_VENDITE: 'Registro Vendite',
-  VENDITE_START_ROW: 5,
+  VENDITE_START_ROW: 5,   // Lettura dello storico
+  VENDITE_WRITE_START_ROW: 75, // Prima riga riservata alle NUOVE vendite
   VENDITE_TOTAL_LABEL: 'TOTALI',
 
   SHEET_MERCATINI: 'Mercatini & Spese',
@@ -65,27 +68,15 @@ function doGet(e) {
       return jsonResponse_({
         ok: true,
         action: 'ping',
+        schema: CONFIG.API_SCHEMA,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
     }
 
-    if (needsWorkbookFormulaHealing_(ss)) {
-      const lock = LockService.getScriptLock();
-      if (lock.tryLock(10000)) {
-        try {
-          const healed = healWorkbookFormulas_(ss);
-          if (healed > 0) {
-            SpreadsheetApp.flush();
-          }
-        } finally {
-          lock.releaseLock();
-        }
-      }
-    }
-
     return jsonResponse_({
       ok: true,
+      schema: CONFIG.API_SCHEMA,
       timestamp: new Date().toISOString(),
       spreadsheetName: ss.getName(),
       products: readCatalog_(ss),
@@ -128,6 +119,10 @@ function doPost(e) {
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = String(payload.action || 'recordSales').trim();
+    // Impedisce alle copie/cache della vecchia PWA di scrivere nel foglio nuovo.
+    if (payload.clientSchema !== CONFIG.API_SCHEMA) {
+      return jsonResponse_({ok:false,error:'Versione della webapp incompatibile. Aggiorna la cassa prima di registrare dati.'});
+    }
 
     if (action === 'recordSales') {
       const salesList = Array.isArray(payload.sales)
@@ -187,17 +182,7 @@ function doPost(e) {
     }
 
     if (action === 'syncMarketCatalog') {
-      const syncResult = syncMarketCatalog_(ss);
-      SpreadsheetApp.flush();
-
-      return jsonResponse_({
-        ok: true,
-        action: 'syncMarketCatalog',
-        timestamp: new Date().toISOString(),
-        spreadsheetName: ss.getName(),
-        sync: syncResult,
-        products: readCatalog_(ss)
-      });
+      return jsonResponse_({ok:false,error:'Allineamento vecchio catalogo DISABILITATO: potrebbe sovrascrivere i tuoi prodotti.'});
     }
 
     return jsonResponse_({ ok: false, error: 'Azione non supportata: ' + action });
@@ -221,57 +206,53 @@ function doPost(e) {
 
 function isMarketActiveFlag_(rawVal) {
   const v = String(rawVal === null || rawVal === undefined ? '' : rawVal).trim().toUpperCase();
-  if (!v) return true; // Retrocompatibile se la colonna U non è ancora compilata
-  return !(v === 'NO' || v === 'N' || v === 'FALSE' || v === '0');
+  // Solo Sì è vendibile: un nuovo prodotto lasciato vuoto NON appare nella cassa.
+  return v === 'SÌ' || v === 'SI' || v === 'TRUE' || v === '1';
 }
 
 function readCatalog_(ss, options) {
   const includeInactive = Boolean(options && options.includeInactive);
-  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
-  const totalRow = findTotalRow_(sheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
-  const lastDataRow = totalRow > CONFIG.CATALOGO_START_ROW
-    ? totalRow - 1
-    : sheet.getLastRow();
-
-  if (lastDataRow < CONFIG.CATALOGO_START_ROW) {
-    return [];
-  }
-
-  const numRows = lastDataRow - CONFIG.CATALOGO_START_ROW + 1;
-  const maxCols = typeof sheet.getMaxColumns === 'function'
-    ? sheet.getMaxColumns()
-    : CONFIG.CATALOGO_MARKET_COL;
-  const colsToRead = maxCols >= CONFIG.CATALOGO_MARKET_COL ? CONFIG.CATALOGO_MARKET_COL : 16;
-  const values = sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, colsToRead).getValues();
-  const products = [];
-
-  for (let i = 0; i < values.length; i++) {
-    const row = values[i];
-    const code = String(row[0] || '').trim();
-    if (!code) continue;
-
-    const marketActive = colsToRead >= CONFIG.CATALOGO_MARKET_COL
-      ? isMarketActiveFlag_(row[CONFIG.CATALOGO_MARKET_COL - 1])
-      : true;
+  const catalog = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
+  const inventory = getRequiredSheet_(ss, CONFIG.SHEET_MAGAZZINO);
+  const catalogTotal = findTotalRow_(catalog, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
+  if (catalogTotal < CONFIG.CATALOGO_START_ROW) throw new Error('Riga TOTALI Catalogo non trovata.');
+  const end = catalogTotal - 1;
+  const catalogRows = catalog.getRange(CONFIG.CATALOGO_START_ROW, 1, end - CONFIG.CATALOGO_START_ROW + 1, CONFIG.CATALOGO_MARKET_COL).getValues();
+  // La riga di Magazzino è associata tramite codice, mai tramite la posizione.
+  const stockRows = inventory.getRange(6, 1, 110, 8).getValues();
+  const byCode = new Map();
+  stockRows.forEach((s) => {
+    const code = String(s[0] || '').trim().toUpperCase();
+    if (!code) return;
+    if (byCode.has(code)) throw new Error('Codice duplicato in Magazzino: ' + code);
+    byCode.set(code, s);
+  });
+  const products = [], used = new Set();
+  for (let i=0; i<catalogRows.length; i++) {
+    const r = catalogRows[i], code = String(r[0] || '').trim().toUpperCase();
+    const name = String(r[1] || '').trim();
+    if (!code || !name) continue; // Le righe predisposte con solo codice NON sono prodotti.
+    if (used.has(code)) throw new Error('Codice duplicato nel Catalogo: ' + code);
+    used.add(code);
+    const marketActive = isMarketActiveFlag_(r[20]);
     if (!includeInactive && !marketActive) continue;
-
+    const s = byCode.get(code);
+    const counted = Boolean(s && s[2] !== '' && s[2] !== null);
+    const remaining = counted ? toNullableNumber_(s[5]) : null;
     products.push({
       row: CONFIG.CATALOGO_START_ROW + i,
-      code: code,
-      name: String(row[1] || '').trim(),
-      category: String(row[2] || '').trim(),
-      material: String(row[3] || '').trim(),
-      variant: String(row[4] || '').trim(),
-      price: toNullableNumber_(row[9]),      // Col J: Prezzo Vendita (€)
-      produced: toNullableNumber_(row[11]),  // Col L: Qtà Prodotta
-      sold: toNumber_(row[12], 0),           // Col M: Qtà Venduta
-      remaining: toNullableNumber_(row[13]), // Col N: Rimanenti
-      minStock: toNullableNumber_(row[14]),  // Col O: Scorta Min.
-      stockStatus: String(row[15] || '').trim(), // Col P: Stato Scorta
-      marketActive: marketActive
+      code, name, category:String(r[2] || '').trim(),
+      material:String(r[3] || '').trim(),variant:String(r[4] || '').trim(),
+      price:toNullableNumber_(r[9]),
+      unitCost:toNullableNumber_(r[8]),
+      produced:null, // Quantità storiche nascoste NON sono giacenze verificate.
+      sold:s ? toNumber_(s[4],0) : 0,
+      remaining,
+      minStock:s ? toNullableNumber_(s[6]) : null,
+      stockStatus:counted ? String(s[7] || '').trim() : 'Da contare',
+      marketActive
     });
   }
-
   return products;
 }
 
@@ -374,12 +355,16 @@ function recordSales_(ss, salesList) {
     const p = catalogItems[c];
     stockByCode.set(String(p.code || '').toUpperCase(), {
       remaining: p.remaining,
-      name: p.name
+      name: p.name,
+      category: p.category,
+      unitCost: p.unitCost,
+      price: p.price,
+      marketActive: p.marketActive
     });
   }
 
   let totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
-  if (totalRow < CONFIG.VENDITE_START_ROW) {
+  if (totalRow <= CONFIG.VENDITE_WRITE_START_ROW) {
     throw new Error('Riga TOTALI non trovata nel foglio "' + CONFIG.SHEET_VENDITE + '".');
   }
 
@@ -388,7 +373,7 @@ function recordSales_(ss, salesList) {
   const errors = [];
 
   // Trova tutte le righe libere correnti in colonna C tra VENDITE_START_ROW e totalRow - 1
-  let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
+  let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
 
   for (let i = 0; i < salesList.length; i++) {
     const item = salesList[i] && typeof salesList[i] === 'object' ? salesList[i] : {};
@@ -417,9 +402,33 @@ function recordSales_(ss, salesList) {
       continue;
     }
 
-    // Verifica giacenza disponibile (se Qtà Prodotta è compilata sul foglio -> remaining !== null)
     const stockInfo = stockByCode.get(code);
-    if (stockInfo && stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
+    if (!stockInfo) {
+      errors.push({index:i,txId,code,error:'Codice non presente nel Catalogo.'});
+      continue;
+    }
+    if (!stockInfo.marketActive) {
+      errors.push({index:i,txId,code,error:'Articolo disattivato nel Catalogo (Mercatino = No).'});
+      continue;
+    }
+    const price = item.unitPrice === undefined || item.unitPrice === null || item.unitPrice === ''
+      ? stockInfo.price : parseBoundedCurrency_(item.unitPrice, null, 0, CONFIG.MAX_DISCOUNT);
+    if (price === null || price === undefined) {
+      errors.push({index:i,txId,code,error:'Inserisci un prezzo per questa vendita.'});
+      continue;
+    }
+    if (discount > Math.round(qty * price * 100) / 100) {
+      errors.push({index:i,txId,code,error:'Lo sconto supera il totale della vendita.'});
+      continue;
+    }
+    // Senza conteggio iniziale il POS non può sottrarre scorte affidabili.
+    // Impedisce di contare a posteriori le stesse vendite due volte.
+    if (stockInfo.remaining === null || stockInfo.remaining === undefined) {
+      errors.push({index:i,txId,code,codeError:'STOCK_NOT_COUNTED',
+        error:'Conta prima la scorta reale in Magazzino!C per ' + code + '.'});
+      continue;
+    }
+    if (stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
       const avail = Math.max(0, Math.floor(Number(stockInfo.remaining)));
       if (avail <= 0) {
         errors.push({
@@ -449,9 +458,8 @@ function recordSales_(ss, salesList) {
 
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
     if (freeRows.length === 0) {
-      healSalesSheetFormulas_(ss, sheet);
       totalRow = expandSalesRows_(sheet, totalRow, CONFIG.EXPAND_ROWS_CHUNK);
-      freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
+      freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
       if (freeRows.length === 0) {
         throw new Error('Impossibile trovare o creare righe libere in "' + CONFIG.SHEET_VENDITE + '".');
       }
@@ -463,10 +471,13 @@ function recordSales_(ss, salesList) {
     const payment = normalizePayment_(item.payment, validPayments);
     const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
 
-    // Scrive SOLO le colonne di input (A, B, C, F, H, L, M) lasciando intatte D, E, G, I, J, K
-    sheet.getRange(targetRow, 1, 1, 3).setValues([[saleDate, market, code]]);
-    sheet.getRange(targetRow, 6).setValue(qty);
-    sheet.getRange(targetRow, 8).setValue(discount);
+    // Snapshot: prezzo/categoria/nome/costo rimangono quelli della vendita,
+    // anche se in futuro il Catalogo cambia. I e K restano formule di riga.
+    const unitCost = stockInfo.unitCost === null ? 0 : stockInfo.unitCost;
+    sheet.getRange(targetRow, 1, 1, 8).setValues([[
+      saleDate, market, code, stockInfo.name, stockInfo.category, qty, price, discount
+    ]]);
+    sheet.getRange(targetRow, 10).setValue(roundCurrency_(qty * unitCost));
     sheet.getRange(targetRow, 12, 1, 2).setValues([[payment, note]]);
 
     if (txId) {
@@ -478,6 +489,7 @@ function recordSales_(ss, salesList) {
       txId: txId || null,
       code: code,
       qty: qty,
+      unitPrice: price,
       discount: discount,
       payment: payment,
       market: market,
@@ -485,8 +497,7 @@ function recordSales_(ss, salesList) {
     });
   }
 
-  // Ripara automaticamente eventuali formule mancanti o in #ERROR! su tutto Registro Vendite
-  healWorkbookFormulas_(ss);
+  // Non riparare mai automaticamente le vecchie vendite: contengono snapshot storici.
   saveProcessedTxIds_(processedSet);
 
   return {
@@ -508,7 +519,7 @@ function undoSale_(ss, payload) {
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
   const totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
 
-  if (rowNum < CONFIG.VENDITE_START_ROW || (totalRow > 0 && rowNum >= totalRow)) {
+  if (rowNum < CONFIG.VENDITE_WRITE_START_ROW || (totalRow > 0 && rowNum >= totalRow)) {
     throw new Error('Numero di riga fuori intervallo: ' + rowNum);
   }
 
@@ -519,13 +530,10 @@ function undoSale_(ss, payload) {
     );
   }
 
-  // Pulisce SOLO le colonne di input (A, B, C, F, H, L, M) preservando tutte le formule
-  sheet.getRange(rowNum, 1, 1, 3).clearContent();
-  sheet.getRange(rowNum, 6).clearContent();
-  sheet.getRange(rowNum, 8).clearContent();
+  // Solo vendite NUOVE. Svuota gli snapshot; I/K restano intatti.
+  sheet.getRange(rowNum, 1, 1, 8).clearContent();
+  sheet.getRange(rowNum, 10).clearContent();
   sheet.getRange(rowNum, 12, 1, 2).clearContent();
-  // Auto-riparazione locale-safe su tutto il foglio (incluse celle con testo fisso o #ERROR!)
-  healWorkbookFormulas_(ss);
 
   if (txId) {
     const processedSet = loadProcessedTxIds_();
@@ -633,14 +641,14 @@ function findFreeRowsInColumnC_(sheet, startRow, endRow) {
 /**
  * Inserisce nuove righe PRIMA dell'ultima riga dati (totalRow - 1) in modo che
  * Google Sheets espanda automaticamente i riferimenti $5:$304 in tutti i SUMIF
- * dei fogli "Catalogo & Magazzino" e "Mercatini & Spese", copiando formule e validazioni.
+ * dei fogli "Catalogo" e "Mercatini & Spese", copiando formule e validazioni.
  */
 function expandSalesRows_(sheet, totalRow, count) {
   const anchorRow = totalRow - 1;
   sheet.insertRowsBefore(anchorRow, count);
 
   const templateRow = anchorRow - 1;
-  const formulaCols = [4, 5, 7, 9, 10, 11]; // D, E, G, I, J, K
+  const formulaCols = [4, 5, 9, 10, 11]; // G è prezzo inserito, non una formula
   for (let c = 0; c < formulaCols.length; c++) {
     const col = formulaCols[c];
     const src = sheet.getRange(templateRow, col);
@@ -650,7 +658,7 @@ function expandSalesRows_(sheet, totalRow, count) {
   }
 
   // Copia la convalida dati e il formato di colonna L (Pagamento) e celle di input
-  const inputCols = [1, 2, 3, 6, 8, 12, 13];
+  const inputCols = [1, 2, 3, 6, 7, 8, 12, 13];
   for (let c = 0; c < inputCols.length; c++) {
     const col = inputCols[c];
     sheet.getRange(templateRow, col).copyTo(
@@ -974,17 +982,7 @@ function getFormulaArgSeparator_(ss) {
   return ';';
 }
 
-function buildCanonicalSalesFormulas_(rowNum, catEnd, sep) {
-  const r = rowNum;
-  return {
-    4: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$B$6:$B$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '"Codice non trovato"))',
-    5: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(INDEX(\'Catalogo & Magazzino\'!$C$6:$C$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0))' + sep + '""))',
-    7: '=IF(C' + r + '=""' + sep + '""' + sep + 'IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$J$6:$J$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
-    9: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*N(G' + r + ')-N(H' + r + '))',
-    10: '=IF(C' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*IFERROR(N(INDEX(\'Catalogo & Magazzino\'!$I$6:$I$' + catEnd + sep + 'MATCH(C' + r + sep + '\'Catalogo & Magazzino\'!$A$6:$A$' + catEnd + sep + '0)))' + sep + '0))',
-    11: '=IF(C' + r + '=""' + sep + '""' + sep + 'I' + r + '-J' + r + ')'
-  };
-}
+// Le formule storiche dei prezzi non vengono mai rigenerate: usiamo snapshot fissi.
 
 function buildCanonicalMarketsFormulas_(rowNum, salesEnd, sep) {
   const r = rowNum;
@@ -1098,19 +1096,8 @@ function healSheetFormulas_(ss, sheet, startRow, totalLabel, formulaCols, fallba
   return repaired;
 }
 
-function healSalesSheetFormulas_(ss, salesSheet) {
-  const sheet = salesSheet || ss.getSheetByName(CONFIG.SHEET_VENDITE);
-  const catEnd = getCatalogEndRow_(ss);
-  return healSheetFormulas_(
-    ss,
-    sheet,
-    CONFIG.VENDITE_START_ROW,
-    CONFIG.VENDITE_TOTAL_LABEL,
-    [4, 5, 7, 9, 10, 11],
-    function (rowNum, sep) {
-      return buildCanonicalSalesFormulas_(rowNum, catEnd, sep);
-    }
-  );
+function healSalesSheetFormulas_() {
+  throw new Error('Riparazione automatica delle vendite disabilitata per proteggere lo storico.');
 }
 
 function healMarketsSheetFormulas_(ss) {
@@ -1128,15 +1115,8 @@ function healMarketsSheetFormulas_(ss) {
   );
 }
 
-function healWorkbookFormulas_(ss) {
-  let total = healSalesSheetFormulas_(ss);
-  if (total > 0) {
-    // Ricalcola Registro Vendite prima di controllare Mercatini & Spese,
-    // così gli #ERROR! derivati dai SUMIF spariscono già da soli.
-    SpreadsheetApp.flush();
-  }
-  total += healMarketsSheetFormulas_(ss);
-  return total;
+function healWorkbookFormulas_() {
+  throw new Error('Riparazione automatica legacy disabilitata per proteggere lo storico.');
 }
 
 /**
@@ -1177,297 +1157,67 @@ function normalizeShiftedDatesInColumn_(ss, sheet, startRow, totalLabel, dateCol
  * e riallineare eventuali date sfalsate di fuso orario.
  */
 function riparaFormuleRegistroVendite() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const repairedFormulas = healWorkbookFormulas_(ss);
-  const fixedSalesDates = normalizeShiftedDatesInColumn_(
-    ss,
-    ss.getSheetByName(CONFIG.SHEET_VENDITE),
-    CONFIG.VENDITE_START_ROW,
-    CONFIG.VENDITE_TOTAL_LABEL,
-    1
-  );
-  const fixedMarketDates = normalizeShiftedDatesInColumn_(
-    ss,
-    ss.getSheetByName(CONFIG.SHEET_MERCATINI),
-    CONFIG.MERCATINI_START_ROW,
-    CONFIG.MERCATINI_TOTAL_LABEL,
-    2
-  );
-  SpreadsheetApp.flush();
-
-  Logger.log(
-    'Riparazione completata. Formule riparate: ' +
-      repairedFormulas +
-      ' | Date riallineate: ' +
-      (fixedSalesDates + fixedMarketDates)
-  );
-  return repairedFormulas;
+  throw new Error('Riparazione storica disabilitata: non modificare le vendite antecedenti alla riga 75.');
 }
 
 /* ============================================================================
- * ALLINEAMENTO CATALOGO MERCATINI (31 ARTICOLI ATTIVI + FILTRO COLONNA U)
+ * IL VECCHIO ALLINEAMENTO 3D-xxx È STATO RIMOSSO.
+ * Era incompatibile con il Catalogo ART-xxx e poteva sovrascrivere prezzi,
+ * nomi e categorie di prodotti reali.
  * ============================================================================ */
-
-const MARKET_PRODUCTS_CATALOG_ = [
-  // 1. Mini Animali Articolati (tutti 3 €, esclusi Coniglio, Mucca, Tigre, T-Rex, Dino Largo)
-  { code: '3D-001', name: 'Bradipo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Nero / Bianco / Grigio', weight: 6.1, hours: 0.53, extra: 0, price: 3, minStock: 4, note: 'Scheda tecnica: piatto 10 pz (48g+13g scarti)' },
-  { code: '3D-002', name: 'Camaleonte Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Verde', weight: 5.0, hours: 0.22, extra: 0, price: 3, minStock: 4, note: 'Piatto 01/12 (~12 pz)' },
-  { code: '3D-003', name: 'Apina Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Giallo / Nero', weight: 4.5, hours: 0.30, extra: 0, price: 3, minStock: 4, note: 'Scheda tecnica: piatto 10 pz (33g+12g scarti)' },
-  { code: '3D-004', name: 'Squalo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Azzurro / Nero', weight: 5.2, hours: 0.32, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: piatto 10 pz (42g+10g scarti)' },
-  { code: '3D-005', name: 'Lontra Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Marrone / Nero', weight: 3.2, hours: 0.20, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: piatto 5 pz (11g+5g scarti)' },
-  { code: '3D-006', name: 'Dromedario Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Marrone / Nero / Bianco', weight: 6.0, hours: 0.41, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (24g+6g scarti)' },
-  { code: '3D-007', name: 'Maialino Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Rosa / Nero', weight: 7.4, hours: 0.49, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (32g+5g scarti)' },
-  { code: '3D-008', name: 'Manta Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Azzurro / Nero / Bianco', weight: 5.6, hours: 0.40, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (21g+7g scarti)' },
-  { code: '3D-011', name: 'Dinosauro Mini Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Rosso / Bianco / Giallo', weight: 7.2, hours: 0.44, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (16g+20g scarti)' },
-  { code: '3D-014', name: 'Sdentato Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Nero / Bianco / Rosso / Verde', weight: 5.2, hours: 0.38, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (15g+11g scarti)' },
-  { code: '3D-066', name: 'Furia Chiara Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Bianco / Azzurro / Nero', weight: 4.8, hours: 0.36, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto 5 pz (13g+11g scarti)' },
-  { code: '3D-067', name: 'Draghetto Flexi', category: 'Mini Animali Articolati', material: 'PLA Silk / Multicolore', variant: 'Blu / Rosso / Bianco', weight: 7.5, hours: 0.45, extra: 0, price: 3, minStock: 3, note: 'Scheda tecnica: Draghetti blu / mini rossi' },
-  { code: '3D-068', name: 'Coccodrillo Flexi', category: 'Mini Animali Articolati', material: 'PLA', variant: 'Verde / Bianco / Nero', weight: 4.7, hours: 0.39, extra: 0, price: 3, minStock: 2, note: 'Scheda tecnica: piatto Lontre e Coccodrilli' },
-
-  // 2. Addobbi & Natale
-  { code: '3D-015', name: 'Pallina di Natale con Iniziale', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso / Blu / Verde', weight: 5.5, hours: 0.33, extra: 0.10, price: 4, minStock: 10, note: 'Codice QR unico (include nastro 0,10 €)' },
-  { code: '3D-017', name: 'Pallina Grinch Multicolore', category: 'Addobbi & Natale', material: 'PLA Silk / Multicolore', variant: 'Verde / Rosso / Bianco / Nero', weight: 10.8, hours: 0.76, extra: 0, price: 4, minStock: 4, note: 'Scheda tecnica: piatto 6 pz (53g+12g scarti)' },
-  { code: '3D-023', name: 'Presepe Grande', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 56.0, hours: 1.83, extra: 0, price: 8, minStock: 1, note: 'Scheda tecnica: 48g+8g scarti (QR unico Bianco/Rosso)' },
-  { code: '3D-069', name: 'Presepe Piccolo', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 28.0, hours: 0.95, extra: 0, price: 5, minStock: 2, note: 'Formato piccolo (QR unico Bianco/Rosso)' },
-  { code: '3D-025', name: 'Portatovaglioli Natalizio Grande', category: 'Addobbi & Natale', material: 'PLA', variant: 'Rosso / Bianco', weight: 67.0, hours: 2.10, extra: 0, price: 10, minStock: 1, note: 'Scheda tecnica: Porta tovaglioli albero 67g' },
-  { code: '3D-070', name: 'Portatovaglioli Natalizio Piccolo', category: 'Addobbi & Natale', material: 'PLA', variant: 'Bianco / Rosso', weight: 34.0, hours: 1.10, extra: 0, price: 5, minStock: 2, note: 'Scheda tecnica: Albero con palline 34g' },
-
-  // 3. Orecchini & Gioielli (Fiocco di neve escluso)
-  { code: '3D-071', name: 'Orecchini Grinch (Paio)', category: 'Orecchini & Gioielli', material: 'PLA Silk / Multicolore', variant: 'Verde / Rosso / Bianco / Nero', weight: 2.8, hours: 0.14, extra: 0.15, price: 5, minStock: 2, note: 'Scheda tecnica: Orecchini mano Grinch (include minuterie)' },
-  { code: '3D-028', name: 'Orecchini Mandala (Paio)', category: 'Orecchini & Gioielli', material: 'PLA', variant: 'Bianco / Nero', weight: 2.0, hours: 0.15, extra: 0.15, price: 3, minStock: 4, note: 'Include ganci, anellini e bustina' },
-  { code: '3D-030', name: 'Orecchini Zampetta di Cane (Paio)', category: 'Orecchini & Gioielli', material: 'PLA', variant: 'Rosso / Nero / Bianco', weight: 0.7, hours: 0.09, extra: 0.15, price: 3, minStock: 3, note: 'Include base lobo e bustina' },
-
-  // 4. Portachiavi & Segnalibri
-  { code: '3D-032', name: 'Portachiavi Lettera', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Blu / Rosso / Giallo', weight: 3.4, hours: 0.15, extra: 0.11, price: 3, minStock: 10, note: 'QR unico Blu/Rosso/Giallo (include anello + packaging 0,11 €)' },
-  { code: '3D-034', name: 'Portachiavi Logo F1', category: 'Portachiavi & Segnalibri', material: 'PLA Silk / Multicolore', variant: 'Rosso / Bianco / Nero', weight: 24.4, hours: 0.35, extra: 0.11, price: 3, minStock: 4, note: 'Scheda tecnica: 73,2g/3 pz con spurgo + anello/packaging' },
-  { code: '3D-072', name: 'Portachiavi One Piece Luffy', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Bianco / Multicolore', weight: 3.7, hours: 0.23, extra: 0.11, price: 3, minStock: 4, note: 'Scheda tecnica: Teste Luffy piatto 10 pz + anello/packaging' },
-  { code: '3D-039', name: 'Segnalibro Loch Ness', category: 'Portachiavi & Segnalibri', material: 'PLA', variant: 'Azzurro', weight: 3.3, hours: 0.13, extra: 0, price: 4, minStock: 3, note: 'Scheda tecnica: Mostro Loch Ness azzurro (13g/4 pz)' },
-
-  // 5. Decorazioni Casa & Regali
-  { code: '3D-042', name: 'Porta Foto Mamma', category: 'Decorazioni Casa & Regali', material: 'PLA', variant: 'Rosso / Bianco', weight: 104.0, hours: 3.17, extra: 0, price: 12, minStock: 1, note: 'Scheda tecnica: Mamma porta foto 104g (190 min)' },
-  { code: '3D-073', name: 'Porta Foto Nonni', category: 'Decorazioni Casa & Regali', material: 'PLA', variant: 'Bianco', weight: 39.0, hours: 1.25, extra: 0, price: 10, minStock: 1, note: 'Scheda tecnica: Nonni porta foto 39g (75 min)' },
-
-  // 6. Giochi, Modellini & Tech
-  { code: '3D-057', name: 'Tris con Scatola', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Nero / Blu / Bianco / Giallo', weight: 76.0, hours: 2.25, extra: 0, price: 8, minStock: 2, note: 'Set completo: scatola/tappo 64g + 5 X (6g) + 5 O (6g)' },
-  { code: '3D-058', name: 'Reggi Telefono da Scrivania', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Rosa / Rosso / Ottanio', weight: 38.0, hours: 1.28, extra: 0, price: 6, minStock: 2, note: 'Scheda tecnica: Stand telefono scrivania (36g+2g)' },
-  { code: '3D-059', name: 'Reggi Telefono da Viaggio', category: 'Giochi, Modellini & Tech', material: 'PLA', variant: 'Azzurro / Blu', weight: 31.0, hours: 1.08, extra: 0, price: 5, minStock: 2, note: 'Scheda tecnica: Supporto telefono compatto viaggio (30g+1g)' }
-];
-
-function buildCanonicalCatalogFormulas_(rowNum, salesEnd, sep) {
-  const r = rowNum;
-  return {
-    9: '=IF(A' + r + '=""' + sep + '""' + sep + 'N(F' + r + ')*IFERROR(INDEX(\'Costi & Parametri\'!$C$14:$C$19' + sep + 'MATCH(D' + r + sep + '\'Costi & Parametri\'!$A$14:$A$19' + sep + '0))' + sep + '0)*(1+\'Costi & Parametri\'!$B$9)+N(G' + r + ')*\'Costi & Parametri\'!$B$8+N(H' + r + '))',
-    11: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '="")' + sep + '""' + sep + 'J' + r + '-I' + r + ')',
-    13: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$C$5:$C$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$F$5:$F$' + salesEnd + '))',
-    14: '=IF(OR(A' + r + '=""' + sep + 'L' + r + '="")' + sep + '""' + sep + 'L' + r + '-M' + r + ')',
-    16: '=IF(A' + r + '=""' + sep + '""' + sep + 'IF(L' + r + '=""' + sep + '"Da inserire"' + sep + 'IF(N' + r + '<=0' + sep + '"Esaurito"' + sep + 'IF(N' + r + '<=O' + r + sep + '"Ristampare"' + sep + '"Disponibile"))))',
-    17: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '="")' + sep + '""' + sep + 'IFERROR(K' + r + '/J' + r + sep + '0))',
-    18: '=IF(A' + r + '=""' + sep + '""' + sep + 'SUMIF(\'Registro Vendite\'!$C$5:$C$' + salesEnd + sep + 'A' + r + sep + '\'Registro Vendite\'!$I$5:$I$' + salesEnd + '))',
-    19: '=IF(OR(A' + r + '=""' + sep + 'J' + r + '=""' + sep + 'N' + r + '="")' + sep + '""' + sep + 'MAX(0' + sep + 'N' + r + ')*J' + r + ')'
-  };
+function syncMarketCatalog_() {
+  throw new Error('Allineamento catalogo legacy disabilitato.');
 }
-
-function ensureCatalogRowFormulas_(ss, sheet, targetRow, salesEnd, sep) {
-  const formulaCols = [9, 11, 13, 14, 16, 17, 18, 19];
-  const fallbackMap = buildCanonicalCatalogFormulas_(targetRow, salesEnd, sep);
-  const templateRow = CONFIG.CATALOGO_START_ROW;
-
-  for (let i = 0; i < formulaCols.length; i++) {
-    const col = formulaCols[i];
-    const dst = sheet.getRange(targetRow, col);
-    const existingFormula = dst.getFormula();
-    if (existingFormula && !isSpreadsheetErrorValue_(dst.getValue())) {
-      continue;
-    }
-    const src = targetRow !== templateRow ? sheet.getRange(templateRow, col) : null;
-    if (src && src.getFormula() && !isSpreadsheetErrorValue_(src.getValue())) {
-      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
-      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
-    } else {
-      dst.setFormula(fallbackMap[col]);
-    }
-  }
-}
-
-/**
- * Allinea in modo non distruttivo "Catalogo & Magazzino" ai 31 prodotti portati ai mercatini:
- *  - Aggiunge la colonna U ("Mercatino": "Sì" / "No") se non esiste ancora;
- *  - Aggiorna nomi, varianti, pesi (g), tempi (h), costi extra (€) e prezzi (€) dei 31 articoli attivi;
- *  - Imposta "No" sugli articoli di laboratorio non portati ai mercatini senza cancellarli;
- *  - NON modifica MAI la colonna L ("Qtà Prodotta") né sovrascrive le formule (I, K, M, N, P, Q, R, S).
- */
-function syncMarketCatalog_(ss) {
-  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
-  const mCol = CONFIG.CATALOGO_MARKET_COL;
-
-  if (typeof sheet.getMaxColumns === 'function' && sheet.getMaxColumns() < mCol) {
-    while (sheet.getMaxColumns() < mCol) {
-      sheet.insertColumnAfter(sheet.getMaxColumns());
-    }
-  }
-
-  // Intestazioni colonna U (riga 4 e riga 5)
-  const tHeader4 = sheet.getRange(4, 20);
-  const uHeader4 = sheet.getRange(4, mCol);
-  if (typeof tHeader4.copyTo === 'function') {
-    tHeader4.copyTo(uHeader4, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
-    sheet.getRange(5, 20).copyTo(sheet.getRange(5, mCol), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
-  }
-  uHeader4.setValue('FILTRO POS');
-  sheet.getRange(5, mCol).setValue('Mercatino');
-
-  let totalRow = findTotalRow_(sheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
-  if (totalRow < CONFIG.CATALOGO_START_ROW) {
-    throw new Error('Riga TOTALI non trovata nel foglio "' + CONFIG.SHEET_CATALOGO + '".');
-  }
-
-  const specByCode = new Map();
-  for (let i = 0; i < MARKET_PRODUCTS_CATALOG_.length; i++) {
-    const spec = MARKET_PRODUCTS_CATALOG_[i];
-    specByCode.set(spec.code.toUpperCase(), spec);
-  }
-
-  let lastDataRow = totalRow - 1;
-  const numRows = Math.max(0, lastDataRow - CONFIG.CATALOGO_START_ROW + 1);
-  const existingValues = numRows > 0
-    ? sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, mCol).getValues()
-    : [];
-
-  const seenActiveCodes = new Set();
-  const freeRows = [];
-  let updatedCount = 0;
-  let archivedCount = 0;
-  let insertedCount = 0;
-
-  const sep = getFormulaArgSeparator_(ss);
-  const salesEnd = getSalesEndRow_(ss);
-
-  for (let rIdx = 0; rIdx < existingValues.length; rIdx++) {
-    const rowNum = CONFIG.CATALOGO_START_ROW + rIdx;
-    const row = existingValues[rIdx];
-    const rawCode = String(row[0] || '').trim().toUpperCase();
-
-    if (!rawCode) {
-      freeRows.push(rowNum);
-      continue;
-    }
-
-    const spec = specByCode.get(rawCode);
-    if (spec) {
-      // Aggiorna solo colonne di input B..H (2..8), J (10), O (15 se vuota), T (20 se vuota) e U (21)
-      sheet.getRange(rowNum, 2, 1, 7).setValues([[
-        spec.name,
-        spec.category,
-        spec.material,
-        spec.variant,
-        spec.weight,
-        spec.hours,
-        spec.extra > 0 ? spec.extra : ''
-      ]]);
-      sheet.getRange(rowNum, 10).setValue(spec.price);
-      if (row[14] === '' || row[14] === null || row[14] === undefined) {
-        sheet.getRange(rowNum, 15).setValue(spec.minStock);
-      }
-      if (!String(row[19] || '').trim() && spec.note) {
-        sheet.getRange(rowNum, 20).setValue(spec.note);
-      }
-      sheet.getRange(rowNum, mCol).setValue('Sì');
-      ensureCatalogRowFormulas_(ss, sheet, rowNum, salesEnd, sep);
-      seenActiveCodes.add(rawCode);
-      updatedCount++;
-    } else {
-      // Articolo di laboratorio non portato ai mercatini -> resta in archivio con "No"
-      sheet.getRange(rowNum, mCol).setValue('No');
-      archivedCount++;
-    }
-  }
-
-  // Inserisce i nuovi articoli mercatino non ancora presenti sul foglio
-  const missingSpecs = [];
-  for (let i = 0; i < MARKET_PRODUCTS_CATALOG_.length; i++) {
-    const spec = MARKET_PRODUCTS_CATALOG_[i];
-    if (!seenActiveCodes.has(spec.code.toUpperCase())) {
-      missingSpecs.push(spec);
-    }
-  }
-
-  if (missingSpecs.length > freeRows.length) {
-    const needed = missingSpecs.length - freeRows.length;
-    sheet.insertRowsBefore(totalRow, needed);
-    for (let addIdx = 0; addIdx < needed; addIdx++) {
-      freeRows.push(totalRow + addIdx);
-    }
-    totalRow += needed;
-    lastDataRow = totalRow - 1;
-  }
-
-  for (let mIdx = 0; mIdx < missingSpecs.length; mIdx++) {
-    const spec = missingSpecs[mIdx];
-    const targetRow = freeRows.shift();
-
-    sheet.getRange(targetRow, 1, 1, 8).setValues([[
-      spec.code,
-      spec.name,
-      spec.category,
-      spec.material,
-      spec.variant,
-      spec.weight,
-      spec.hours,
-      spec.extra > 0 ? spec.extra : ''
-    ]]);
-    sheet.getRange(targetRow, 10).setValue(spec.price);
-    sheet.getRange(targetRow, 15).setValue(spec.minStock);
-    sheet.getRange(targetRow, 20, 1, 2).setValues([[spec.note || '', 'Sì']]);
-    ensureCatalogRowFormulas_(ss, sheet, targetRow, salesEnd, sep);
-    insertedCount++;
-  }
-
-  // Formula conteggio attivi sulla riga TOTALI in colonna U + menu a tendina Sì/No (se disponibile)
-  sheet.getRange(totalRow, mCol).setFormula(
-    '=COUNTIF(U' + CONFIG.CATALOGO_START_ROW + ':U' + lastDataRow + sep + '"Sì")&" attivi"'
-  );
-
-  if (typeof SpreadsheetApp.newDataValidation === 'function') {
-    const rule = SpreadsheetApp.newDataValidation()
-      .requireValueInList(['Sì', 'No'], true)
-      .setAllowInvalid(false)
-      .build();
-    const flagRange = sheet.getRange(CONFIG.CATALOGO_START_ROW, mCol, lastDataRow - CONFIG.CATALOGO_START_ROW + 1, 1);
-    if (typeof flagRange.setDataValidation === 'function') {
-      flagRange.setDataValidation(rule);
-    }
-  }
-
-  // Se il catalogo si è espanso oltre riga 125, riallinea anche i range di Registro Vendite
-  healWorkbookFormulas_(ss);
-
-  return {
-    activeCount: MARKET_PRODUCTS_CATALOG_.length,
-    updatedCount: updatedCount,
-    insertedCount: insertedCount,
-    archivedCount: archivedCount,
-    totalCatalogRows: updatedCount + insertedCount + archivedCount
-  };
-}
-
-/**
- * Funzione eseguibile con 1 clic dall'editor Google Apps Script (menu funzioni -> Esegui)
- * per aggiornare il foglio "Catalogo & Magazzino" ai 31 articoli reali da mercatino.
- */
 function allineaCatalogoMercatini() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const res = syncMarketCatalog_(ss);
-  SpreadsheetApp.flush();
-  Logger.log(
-    'Allineamento Catalogo Mercatini completato! Attivi: ' +
-      res.activeCount +
-      ' (aggiornati: ' +
-      res.updatedCount +
-      ', nuovi aggiunti: ' +
-      res.insertedCount +
-      ') | Archiviati (No): ' +
-      res.archivedCount
-  );
-  return res;
+  throw new Error('Funzione legacy disabilitata. Aggiungi i prodotti nel Catalogo.');
 }
 
+/**
+ * MIGRAZIONE ESPLICITA SOLO DA EDITOR, su una COPIA del foglio dopo verifica.
+ * Congela i valori attuali dello storico (D/E/G/J) senza cambiare
+ * le somme: futuri prezzi del Catalogo non riscrivono le vendite passate.
+ * NON è mai chiamata automaticamente dal POS o dal bootstrap.
+ */
+function inventiaCongelaStoricoVendite() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
+  const props = PropertiesService.getDocumentProperties();
+  if (!props) throw new Error('Esegui dal progetto Apps Script collegato al foglio.');
+  const marker = 'INVENTIA_STORICO_FROZEN_V2';
+  if (props.getProperty(marker)) {
+    ui.alert('Storico già congelato. Nessuna modifica effettuata.');
+    return;
+  }
+  const first = CONFIG.VENDITE_START_ROW, last = CONFIG.VENDITE_WRITE_START_ROW - 1;
+  const n = last-first+1;
+  const data = sheet.getRange(first,3,n,8).getValues();
+  let filled = 0;
+  data.forEach((v,i)=>{
+    const code = String(v[0] || '').trim();
+    if (!code) return;
+    if (typeof v[4] !== 'number' || !isFinite(v[4]) ||
+        typeof v[7] !== 'number' || !isFinite(v[7])) {
+      throw new Error('Riga storica '+(first+i)+': prezzo/costo non numerico. Verifica prima di congelare.');
+    }
+    filled++;
+  });
+  const result = ui.alert('Conferma congelamento storico',
+    'Saranno fissati i valori ATTUALI di nome, categoria, prezzo e costo per '+
+    filled+' righe già registrate (righe '+first+'-'+last+'). Prima controlla il totale delle vendite e crea un backup. Continuare?',
+    ui.ButtonSet.YES_NO);
+  if (result !== ui.Button.YES) return;
+  const lock=LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (props.getProperty(marker)) return;
+    // Rilegge sotto lock, perché altri utenti potrebbero aver modificato il foglio.
+    const rows = sheet.getRange(first,3,n,8).getValues();
+    sheet.getRange(first,4,n,2).setValues(rows.map(v=>[v[1],v[2]]));
+    sheet.getRange(first,7,n,1).setValues(rows.map(v=>[v[4]]));
+    sheet.getRange(first,10,n,1).setValues(rows.map(v=>[v[7]]));
+    SpreadsheetApp.flush();
+    props.setProperty(marker,JSON.stringify({sheetId:sheet.getSheetId(),at:new Date().toISOString(),count:filled}));
+    ui.alert('Storico congelato. Controlla che incassi e costi coincidano con il backup.');
+  } finally { lock.releaseLock(); }
+}

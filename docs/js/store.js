@@ -168,6 +168,16 @@ export function computeSaleTotal(unitPrice, qty, discount) {
   return Math.max(0, Math.round(raw * 100) / 100);
 }
 
+/** null = prezzo ancora da inserire; 0 = prezzo gratuito scelto esplicitamente. */
+export function normalizeUnitPrice(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 10000) {
+    throw new Error('Prezzo non valido: inserisci un importo tra 0 e 10.000 €.');
+  }
+  return Math.round(n * 100) / 100;
+}
+
 export const DEFAULT_CART_STATE = {
   items: [],
   cartDiscount: 0,
@@ -212,9 +222,8 @@ export function computeCartTotals(cartState) {
 
   const extraDiscount = Math.max(0, Math.min(10000, Math.round((Number(cartState && cartState.cartDiscount) || 0) * 100) / 100));
   const linesSubtotal = Math.round(linesSubtotalCents) / 100;
-  const grandTotal = items.length > 0 && knownPriceLines === 0
-    ? null
-    : Math.max(0, Math.round(linesSubtotalCents - Math.round(extraDiscount * 100)) / 100);
+  const grandTotal = items.length > 0 && (hasUnknownPrice || extraDiscount > linesSubtotal)
+    ? null : Math.max(0, Math.round(linesSubtotalCents - Math.round(extraDiscount * 100)) / 100);
 
   return {
     itemsCount,
@@ -315,6 +324,10 @@ export function createStore(storageBackend) {
 
     const qty = Math.max(1, Math.min(999, Math.round(Number(saleInput.qty) || 1)));
     const existing = findProductByCode(code);
+    if (!existing) throw new Error('Articolo non trovato nel catalogo aggiornato.');
+    if (existing.remaining === null || existing.remaining === undefined) {
+      throw new Error('Conta prima la scorta reale di ' + code + ' nel Magazzino.');
+    }
     if (existing && existing.remaining !== null && existing.remaining !== undefined) {
       const avail = getMaxPurchasableQty(existing);
       if (avail <= 0) {
@@ -326,6 +339,11 @@ export function createStore(storageBackend) {
     }
 
     const discount = Math.max(0, Math.min(10000, Math.round((Number(saleInput.discount) || 0) * 100) / 100));
+    const unitPrice = normalizeUnitPrice(saleInput.unitPrice === undefined ? existing.price : saleInput.unitPrice);
+    if (unitPrice === null) throw new Error('Inserisci il prezzo per questa vendita.');
+    if (discount > Math.round(unitPrice * qty * 100)/100) {
+      throw new Error('Lo sconto supera il totale dell’articolo.');
+    }
     const operatorName = saleInput.operatorName !== undefined
       ? saleInput.operatorName
       : getSettings().operatorName;
@@ -336,7 +354,7 @@ export function createStore(storageBackend) {
       market: String(saleInput.market || '').trim(),
       code,
       productName: String(saleInput.productName || '').trim(),
-      unitPrice: saleInput.unitPrice !== undefined ? saleInput.unitPrice : null,
+      unitPrice,
       qty,
       discount,
       payment: String(saleInput.payment || DEFAULT_PAYMENTS[0]).trim(),
@@ -405,9 +423,16 @@ export function createStore(storageBackend) {
     const qty = Math.max(1, Math.min(999, Math.round(Number(itemInput.qty) || 1)));
     const discount = Math.max(0, Math.min(10000, Math.round((Number(itemInput.discount) || 0) * 100) / 100));
     const note = String(itemInput.note || '').trim().slice(0, 250);
+    const unitPrice = normalizeUnitPrice(itemInput.unitPrice === undefined
+      ? (getCatalogState().products.find((p) => p.code === code)?.price ?? null)
+      : itemInput.unitPrice);
 
     // Verifica giacenza residua (già al netto di coda offline E articoli già nel carrello)
     const existing = findProductByCode(code);
+    if (!existing) throw new Error('Articolo non presente nel Catalogo aggiornato.');
+    if (existing.remaining === null || existing.remaining === undefined) {
+      throw new Error('Conta prima i pezzi disponibili di ' + code + ' nel Magazzino.');
+    }
     if (existing && existing.remaining !== null && existing.remaining !== undefined) {
       const avail = getMaxPurchasableQty(existing);
       if (avail <= 0) {
@@ -421,14 +446,11 @@ export function createStore(storageBackend) {
     const cart = getCart();
     // Se l'articolo è già nel carrello senza sconti/note personalizzate di riga, somma la quantità
     const mergeTarget = discount === 0 && !note
-      ? cart.items.find((it) => it.code === code && (Number(it.discount) || 0) === 0 && !it.note)
+      ? cart.items.find((it) => it.code === code && (Number(it.discount) || 0) === 0 && !it.note && it.unitPrice === unitPrice)
       : null;
 
     if (mergeTarget) {
       mergeTarget.qty = Math.min(999, mergeTarget.qty + qty);
-      if (itemInput.unitPrice !== undefined && itemInput.unitPrice !== null) {
-        mergeTarget.unitPrice = itemInput.unitPrice;
-      }
       if (itemInput.productName) {
         mergeTarget.productName = String(itemInput.productName).trim();
       }
@@ -437,9 +459,7 @@ export function createStore(storageBackend) {
         id: itemInput.id || generateTxId(),
         code,
         productName: String(itemInput.productName || (existing ? existing.name : code)).trim(),
-        unitPrice: itemInput.unitPrice !== undefined
-          ? itemInput.unitPrice
-          : (existing ? existing.price : null),
+        unitPrice,
         qty,
         discount,
         note
@@ -448,6 +468,18 @@ export function createStore(storageBackend) {
 
     saveCart(cart);
     return cart;
+  }
+
+  function updateCartItemPrice(itemId, rawPrice) {
+    const cart = getCart();
+    const item = cart.items.find((it) => it.id === itemId);
+    if (!item) return cart;
+    const price = normalizeUnitPrice(rawPrice);
+    if (price !== null && Number(item.discount || 0) > Math.round(price * item.qty * 100) / 100) {
+      throw new Error('Lo sconto della riga supera il nuovo prezzo.');
+    }
+    item.unitPrice = price;
+    return saveCart(cart);
   }
 
   function updateCartItemQty(itemId, nextQtyRaw) {
@@ -524,6 +556,9 @@ export function createStore(storageBackend) {
     }
     for (const [code, totalReq] of requestedByCode.entries()) {
       const prod = stockMap.get(code);
+      if (!prod || prod.remaining === null || prod.remaining === undefined) {
+        throw new Error('Magazzino da contare per ' + code + '.');
+      }
       if (prod && prod.remaining !== null && prod.remaining !== undefined) {
         const avail = getMaxPurchasableQty(prod);
         if (avail <= 0) {
@@ -535,6 +570,15 @@ export function createStore(storageBackend) {
       }
     }
 
+    // Nessuna vendita può entrare in coda senza un prezzo effettivo esplicito.
+    for (const it of cart.items) {
+      const price = normalizeUnitPrice(it.unitPrice);
+      if (price === null) throw new Error('Inserisci il prezzo di ' + it.code + ' nel carrello.');
+      if (Number(it.discount || 0) > Math.round(price * it.qty * 100) / 100) {
+        throw new Error('Sconto troppo alto per ' + it.code + '.');
+      }
+    }
+
     // Calcola la quota di sconto extra di carrello per ciascuna riga (in centesimi)
     const lineNetsCents = cart.items.map((it) => {
       const net = computeSaleTotal(it.unitPrice, it.qty, it.discount);
@@ -542,6 +586,7 @@ export function createStore(storageBackend) {
     });
     const sumKnownNetCents = lineNetsCents.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
     const extraCentsRequested = Math.round(extraDiscount * 100);
+    if (extraCentsRequested > sumKnownNetCents) throw new Error('Sconto carrello superiore al totale.');
     const extraShareCents = new Array(cart.items.length).fill(0);
 
     if (extraCentsRequested > 0) {
@@ -676,6 +721,7 @@ export function createStore(storageBackend) {
     clearCart,
     setCartMeta,
     addToCart,
+    updateCartItemPrice,
     updateCartItemQty,
     removeCartItem,
     checkoutCart,

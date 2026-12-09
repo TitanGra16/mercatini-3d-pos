@@ -5,6 +5,7 @@
  */
 
 const DEFAULT_TIMEOUT_MS = 15000;
+export const API_SCHEMA = 'inventia-pos-v2';
 
 export function isValidAppsScriptUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
@@ -68,25 +69,34 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
 
   async function ping(apiUrl, pin) {
     const cfg = ensureConfig(apiUrl, pin);
+    // Solo ping: il doGet legacy con action=bootstrap può modificare lo storico.
     const target = `${cfg.url}?pin=${encodeURIComponent(cfg.pin)}&action=ping`;
-    return requestWithTimeout(target, { method: 'GET', cache: 'no-store' });
+    const res = await requestWithTimeout(target, { method: 'GET', cache: 'no-store' });
+    if (res.schema !== API_SCHEMA) {
+      throw new Error('Backend precedente/non compatibile: aggiorna Code.gs e il deployment Apps Script.');
+    }
+    return res;
   }
 
   async function fetchBootstrap(apiUrl, pin) {
     const cfg = ensureConfig(apiUrl, pin);
+    await ping(apiUrl, pin);
     const target = `${cfg.url}?pin=${encodeURIComponent(cfg.pin)}&action=bootstrap`;
-    return requestWithTimeout(target, { method: 'GET', cache: 'no-store' });
+    const res = await requestWithTimeout(target, { method: 'GET', cache: 'no-store' });
+    if (res.schema !== API_SCHEMA) throw new Error('Schema backend non compatibile.');
+    return res;
   }
 
   async function postAction(apiUrl, pin, bodyObj) {
     const cfg = ensureConfig(apiUrl, pin);
+    await ping(apiUrl, pin); // Blocco sicuro PRIMA di qualsiasi scrittura.
     return requestWithTimeout(cfg.url, {
       method: 'POST',
       headers: {
         // Evita CORS preflight OPTIONS non supportato da Google Apps Script
         'Content-Type': 'text/plain;charset=utf-8'
       },
-      body: JSON.stringify({ ...bodyObj, pin: cfg.pin })
+      body: JSON.stringify({ ...bodyObj, clientSchema: API_SCHEMA, pin: cfg.pin })
     });
   }
 
