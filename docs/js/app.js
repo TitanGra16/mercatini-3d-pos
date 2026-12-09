@@ -1671,13 +1671,18 @@ async function handleUndoRemoteSale(sale) {
     showToast('Serve connessione per annullare una vendita già sul foglio.', 'error');
     return;
   }
-  if (!window.confirm(`Annullare la vendita ${sale.code} (${sale.name || ''}, riga ${sale.row})?`)) {
+  if (!sale.txId) {
+    showToast('Questa vendita non ha un ID verificabile: non posso annullarla automaticamente.', 'error');
+    return;
+  }
+  if (!window.confirm(`Annullare la vendita ${sale.code} (${sale.name || ''}, riga ${sale.row})?\nID: ${sale.txId}`)) {
     return;
   }
   try {
     const res = await api.undoSale(settings.apiUrl, settings.pin, {
       row: sale.row,
-      code: sale.code
+      code: sale.code,
+      txId: sale.txId
     });
     store.saveCatalogState({
       products: res.products,
@@ -1761,12 +1766,15 @@ function renderHistory() {
               text: `Riga ${sale.row} · Qtà ${sale.qty} · ${sale.payment} · ${formatEur(sale.total)}${sale.market ? ' · ' + sale.market : ''}${sale.note ? ' · ' + sale.note : ''}`
             })
           ),
-          Number(sale.row) >= 75 ? el('button', {
+          (uiState.demoMode || (Number(sale.row) >= 75 && sale.txId)) ? el('button', {
             type: 'button',
             className: 'undo-btn',
             text: 'Annulla',
             onClick: () => handleUndoRemoteSale(sale)
-          }) : null
+          }) : el('span', {
+            className: 'sale-log-meta',
+            text: Number(sale.row) >= 75 && !uiState.demoMode ? 'Vendita precedente · verifica manuale' : ''
+          })
         )
       );
     }
