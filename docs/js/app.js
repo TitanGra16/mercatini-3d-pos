@@ -16,6 +16,7 @@ import { DEMO_DATASET } from './demo-data.js';
 import { buildQrSvg } from './labels.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
+const DEMO_BACKUP_KEY = 'm3d_pos_demo_previous_state_v1';
 const AUTO_REFRESH_INTERVAL_MS = 45000;
 const RESUME_REFRESH_MIN_AGE_MS = 20000;
 const TEAM_QR_TTL_SEC = 60;
@@ -1064,18 +1065,27 @@ function openCheckoutDialog(mode) {
 
 function enableDemoMode({ showFeedback = true } = {}) {
   // Mai azzerare coda o carrello reali entrando in Demo.
-  const cfg = store.getSettings();
-  const linkedToRealSheet = isValidAppsScriptUrl(cfg.apiUrl) && Boolean(cfg.pin);
   const hasOpenRealWork = store.getPendingQueue().length > 0 ||
     store.getCart().items.length > 0;
-  if (!uiState.demoMode && linkedToRealSheet && hasOpenRealWork) {
-    showToast('Prima di entrare in Demo, sincronizza la coda e completa o svuota lo scontrino reale.', 'error');
+  if (!uiState.demoMode && hasOpenRealWork) {
+    showToast('Prima della Demo, sincronizza la coda e completa o svuota lo scontrino reale.', 'error');
+    return false;
+  }
+  // Salva il catalogo e il mercatino reali per ripristinarli al termine della prova.
+  // Non salva credenziali aggiuntive, che restano nelle Impostazioni del telefono.
+  try {
+    if (!uiState.demoMode) {
+      localStorage.setItem(DEMO_BACKUP_KEY, JSON.stringify({
+        catalog: store.getCatalogState(),
+        activeMarket: store.getSettings().activeMarket
+      }));
+    }
+    localStorage.setItem(DEMO_FLAG_KEY, '1');
+  } catch (_) {
+    showToast('Non posso salvare lo stato prima della Demo: operazione annullata.', 'error');
     return false;
   }
   uiState.demoMode = true;
-  try {
-    localStorage.setItem(DEMO_FLAG_KEY, '1');
-  } catch (_) {}
   store.clearPendingQueue();
   store.clearCart();
   store.saveCatalogState({
@@ -1099,25 +1109,43 @@ function enableDemoMode({ showFeedback = true } = {}) {
 }
 
 function exitDemoMode() {
-  uiState.demoMode = false;
+  let previousState = null;
   try {
+    const raw = localStorage.getItem(DEMO_BACKUP_KEY);
+    if (raw) previousState = JSON.parse(raw);
     localStorage.removeItem(DEMO_FLAG_KEY);
+    localStorage.removeItem(DEMO_BACKUP_KEY);
   } catch (_) {}
+  uiState.demoMode = false;
+  // Queste righe riguardano SOLO eventuali scontrini e code dimostrativi.
   store.clearPendingQueue();
   store.clearCart();
-  store.saveCatalogState({
-    spreadsheetName: '',
-    products: [],
-    markets: [],
-    recentSales: [],
-    lastSync: null
-  });
+  if (previousState && previousState.catalog &&
+      Array.isArray(previousState.catalog.products)) {
+    store.saveCatalogState(previousState.catalog);
+    store.saveSettings({ activeMarket: previousState.activeMarket || '' });
+  } else {
+    store.saveCatalogState({
+      spreadsheetName: '',
+      products: [],
+      markets: [],
+      recentSales: [],
+      lastSync: null
+    });
+    store.saveSettings({ activeMarket: '' });
+  }
   renderPendingBadges();
   renderHeaderAndMarkets();
   renderCatalog();
+  renderActiveSaleCard();
   renderCartCard();
-  switchView('settings');
-  showToast('Modalità Demo chiusa. Inserisci URL e PIN del tuo foglio Google.');
+  const settings = store.getSettings();
+  const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+  switchView(configured ? 'pos' : 'settings');
+  if (configured && navigator.onLine) void refreshBootstrap({ showFeedback: false });
+  showToast(configured
+    ? 'Demo terminata: ripristinati catalogo e mercatino reali.'
+    : 'Demo terminata: collega la Cassa al gestionale.', 'success');
 }
 
 function applyDemoSales(salesEntries) {
@@ -2194,11 +2222,13 @@ function init() {
     savedDemo = localStorage.getItem(DEMO_FLAG_KEY) === '1';
   } catch (_) {}
 
-  const wantsDemo = params.get('demo') === '1' || (savedDemo && !hasRealConfig);
-  const realPendingWork = hasRealConfig &&
+  const wantsDemo = params.get('demo') === '1' || savedDemo;
+  const realPendingWork = !savedDemo &&
     (store.getPendingQueue().length > 0 || store.getCart().items.length > 0);
   if (wantsDemo && !realPendingWork) {
     const existing = store.getCatalogState();
+    // Se stavamo già usando la Demo, riaprila senza sovrascrivere il backup.
+    uiState.demoMode = savedDemo;
     if (existing.products.length === 0 || params.get('demo') === '1') {
       enableDemoMode({ showFeedback: false });
     } else {
