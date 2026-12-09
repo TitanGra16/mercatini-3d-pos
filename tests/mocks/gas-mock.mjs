@@ -39,7 +39,12 @@ class MockRange {
   setValues(matrix) {
     for (let r = 0; r < matrix.length; r++) {
       for (let c = 0; c < matrix[r].length; c++) {
-        this.sheet.setCellValue(this.row + r, this.col + c, matrix[r][c]);
+        const value = matrix[r][c];
+        if (typeof value === 'string' && value.startsWith('=')) {
+          this.sheet.setCellFormula(this.row + r, this.col + c, value);
+        } else {
+          this.sheet.setCellValue(this.row + r, this.col + c, value);
+        }
       }
     }
     return this;
@@ -171,6 +176,15 @@ export class MockSheet {
     return this.maxRow;
   }
 
+  appendRow(rowValues) {
+    const next = this.maxRow + 1;
+    rowValues.forEach((v, i) => this.setCellValue(next, i + 1, v));
+    return this;
+  }
+
+  hideSheet() { this.hidden = true; return this; }
+  hideColumns(col) { this.hiddenColumn = col; return this; }
+
   getMaxColumns() {
     return this.maxCol;
   }
@@ -291,7 +305,8 @@ export function createGasTestEnv({
   salesRows = 303,
   locale = 'it_IT',
   spreadsheetTz = 'Europe/Rome',
-  scriptTz = 'Europe/Rome'
+  scriptTz = 'Europe/Rome',
+  journalReady = true
 } = {}) {
   const sep = /^(en|ja|zh|ko)/i.test(locale) ? ',' : ';';
   const sheets = new Map();
@@ -357,7 +372,14 @@ export function createGasTestEnv({
   vendite.setCellValue(5, 8, 0);
   vendite.setCellValue(5, 12, 'Contanti');
   vendite.setCellValue(venditeTotalRow, 1, 'TOTALI');
+  if (journalReady) vendite.setCellValue(4,14,'ID transazione [AUTO]');
   sheets.set('Registro Vendite', vendite);
+  if (journalReady) {
+    const journal = new MockSheet('Transazioni POS [AUTO]', locale, 5);
+    ['Data operazione','ID transazione','Evento','Riga vendita','Codice articolo']
+      .forEach((v,i)=>journal.setCellValue(1,i+1,v));
+    sheets.set('Transazioni POS [AUTO]',journal);
+  }
 
   // 3. Mercatini & Spese (righe 5..44, TOTALI MERCATINI a 45)
   const mercatini = new MockSheet('Mercatini & Spese', locale);
@@ -501,7 +523,13 @@ export function createGasTestEnv({
         getName: () => 'Gestione Mercatini 3D (Test)',
         getSpreadsheetLocale: () => locale,
         getSpreadsheetTimeZone: () => spreadsheetTz,
-        getSheetByName: (name) => sheets.get(name) || null
+        getSheetByName: (name) => sheets.get(name) || null,
+        insertSheet: (name) => {
+          if (sheets.has(name)) throw new Error('Already exists');
+          const sheet = new MockSheet(name,locale);
+          sheets.set(name,sheet);
+          return sheet;
+        }
       }),
       flush: () => recalculateFormulas()
     },
