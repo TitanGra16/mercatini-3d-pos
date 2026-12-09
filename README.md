@@ -56,3 +56,16 @@ Apri **Cassa → Etichette**, oppure `docs/labels.html` nella webapp. La sezione
 I QR contengono **esattamente il codice ART** usato dal lettore della Cassa. Un prezzo vuoto nel Catalogo resta vuoto sull'etichetta (non viene inventato). Sono esclusi i prodotti `Mercatino = No`, i codici demo e le righe senza nome. La stampa non richiede un conteggio del Magazzino.
 
 Se la Cassa è in **modalità Demo**, esci dalla Demo prima di stampare etichette reali. Se non compaiono i prodotti, collega la Cassa al Google Sheets da **Impostazioni** e torna a **Etichette → Aggiorna catalogo**.
+
+## Uso rapido della Cassa — Carrello semplice
+
+1. **Scegli il mercatino** in alto.
+2. **Tocca un prodotto** nel Catalogo o scansiona il QR, verifica quantità e prezzo, poi premi **Aggiungi allo scontrino**. Per aggiungere rapidamente un pezzo a ogni scansione, usa **Scansione rapida +1**.
+3. **Apri lo scontrino** dalla barra in basso o dalla scheda Scontrino. Qui trovi tutti gli articoli, con `+`/`−` per quantità, prezzo unitario modificabile e totale.
+4. **Opzioni facoltative:** tocca *Sconto, note e resto* solo se serve; la schermata principale rimane pulita.
+5. Premi **Continua al pagamento**, controlla mercatino e totale, poi scegli **Contanti**, **POS / Carta** o un altro metodo. Il tap sul metodo registra la vendita oppure la conserva nella coda offline.
+6. La vendita singola senza carrello è ancora possibile: apri *Vuoi vendere soltanto questo articolo?* nella scheda prodotto.
+
+**Sicurezza operativa:** prima del pagamento devi inserire le quantità reali nel Magazzino. Prezzi mancanti, sconti eccessivi e scorte non contate bloccano il pagamento. Svuotare uno scontrino richiede conferma. Le transazioni sincronizzate sono registrate nel Registro Vendite dalla riga 75. Se la rete manca, la coda locale conserva i movimenti fino alla sincronizzazione, senza perderli o duplicarli tramite ID transazione.
+
+La nuova schermata usa lo stesso backend Apps Script v2 e non richiede un altro deployment; non modificare `Code.gs` o `Magazzino.gs` per il redesign della Cassa.

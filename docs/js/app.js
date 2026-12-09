@@ -16,6 +16,7 @@ import { DEMO_DATASET } from './demo-data.js';
 import { buildQrSvg } from './labels.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
+const DEMO_BACKUP_KEY = 'm3d_pos_demo_previous_state_v1';
 const AUTO_REFRESH_INTERVAL_MS = 45000;
 const RESUME_REFRESH_MIN_AGE_MS = 20000;
 const TEAM_QR_TTL_SEC = 60;
@@ -43,7 +44,8 @@ const uiState = {
   burstFlashTimerId: null,
   scannerController: null,
   demoMode: false,
-  demoScanIndex: 0
+  demoScanIndex: 0,
+  checkoutMode: null
 };
 
 /* ============================================================================
@@ -400,8 +402,8 @@ function setBurstCartMode(enabled) {
   renderScanModeUi();
   showToast(
     burst
-      ? 'Raffica → Carrello attiva: ogni QR o tocco aggiunge subito +1!'
-      : 'Modalità Scheda singola attiva.'
+      ? 'Scansione rapida attiva: ogni lettura aggiunge 1 pezzo allo scontrino.'
+      : 'Selezione articolo attiva: scegli quantità e prezzo, poi aggiungi allo scontrino.'
   );
 }
 
@@ -420,7 +422,7 @@ function renderScanModeUi() {
 
   const btnLabel = $('scanner-btn-label');
   if (btnLabel && !cameraRunning) {
-    btnLabel.textContent = burst ? 'Avvia Raffica QR → Carrello' : 'Scansiona Codice QR';
+    btnLabel.textContent = burst ? 'Scansiona più articoli (+1)' : 'Scansiona QR';
   }
 
   const hint = $('scanner-status-text');
@@ -456,7 +458,7 @@ function renderScanModeUi() {
   if (showCheckout) {
     const piecesLabel = summary.itemsCount === 1 ? '1 pezzo' : `${summary.itemsCount} pezzi`;
     const pricePart = summary.grandTotal !== null ? ` · ${formatEur(summary.grandTotal)}` : '';
-    checkoutBtn.textContent = `Vai al pagamento (${piecesLabel}${pricePart})`;
+    checkoutBtn.textContent = `Apri scontrino (${piecesLabel}${pricePart})`;
   }
 }
 
@@ -529,7 +531,7 @@ function handleBurstScanToCart(rawCode) {
 
   const summary = computeCartTotals(store.getCart());
   const totalLabel = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'foglio';
-  const msg = `+1 ${product.name} · Carrello: ${summary.itemsCount} (${totalLabel})`;
+  const msg = `+1 ${product.name} · Scontrino: ${summary.itemsCount} (${totalLabel})`;
   flashScannerHud(msg, 'ok');
   showToast(msg, 'success');
   return true;
@@ -719,8 +721,8 @@ function renderActiveSaleCard() {
   const addCartLabel = $('add-to-cart-label');
   if (addCartLabel) {
     addCartLabel.textContent = hasCartItems
-      ? `Aggiungi al carrello (${cartSummary.itemsCount} già presenti)`
-      : 'Aggiungi al carrello (scontrino unico)';
+      ? `Aggiungi allo scontrino · ${cartSummary.itemsCount} pezzi`
+      : 'Aggiungi allo scontrino';
   }
 
   const payLabel = $('pay-section-label');
@@ -730,17 +732,17 @@ function renderActiveSaleCard() {
     } else if (isExhausted) {
       payLabel.textContent = 'Articolo esaurito — 0 pezzi disponibili';
     } else if (hasCartItems) {
-      payLabel.textContent = 'Oppure registra solo questo articolo a parte';
+      payLabel.textContent = 'Questa vendita sarà separata dallo scontrino in corso.';
     } else {
-      payLabel.textContent = 'Oppure tocca il pagamento per vendita singola immediata';
+      payLabel.textContent = 'Usa questa opzione solo se vendi un articolo senza carrello.';
     }
     payLabel.className = cannotSell ? 'pay-section-label is-exhausted' : 'pay-section-label';
   }
 
-  renderPaymentButtons($('payment-primary'), $('payment-secondary'), {
-    disabled: uiState.isRecording || cannotSell || !priceReady,
-    onPay: (method) => handleRecordSale(method)
-  });
+  const singleButton = $('btn-single-checkout');
+  if (singleButton) {
+    singleButton.disabled = uiState.isRecording || cannotSell || !priceReady;
+  }
 }
 
 function renderPaymentButtons(primaryWrap, secondaryWrap, { disabled = false, onPay }) {
@@ -838,7 +840,7 @@ function renderFloatingCartBar() {
   const totalEl = $('floating-cart-total');
   if (badge) badge.textContent = String(summary.itemsCount);
   if (totalEl) {
-    totalEl.textContent = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'Su foglio';
+    totalEl.textContent = summary.grandTotal !== null ? formatEur(summary.grandTotal) : 'Prezzo da inserire';
   }
 }
 
@@ -869,7 +871,7 @@ function renderCartCard() {
     const lineNet = computeSaleTotal(item.unitPrice, item.qty, item.discount);
 
     const subDetails = [
-      item.unitPrice !== null ? `${formatEur(item.unitPrice)} cad.` : 'Prezzo su foglio',
+      item.unitPrice !== null ? `${formatEur(item.unitPrice)} cad.` : 'Prezzo da inserire',
       item.discount > 0 ? `sconto −${formatEur(item.discount)}` : '',
       lineNet !== null ? `Tot: ${formatEur(lineNet)}` : '',
       item.note ? `“${item.note}”` : ''
@@ -968,15 +970,93 @@ function renderCartCard() {
 
   $('cart-total').textContent = summary.grandTotal !== null
     ? formatEur(summary.grandTotal)
-    : 'Completa tutti i prezzi / sconti';
+    : 'Prezzi da completare';
 
+  const hasUnverifiedStock = cart.items.some((item) => {
+    const product = store.findProductByCode(item.code);
+    return !product || product.remaining === null || product.remaining === undefined;
+  });
+  const canCheckout = !uiState.isRecording &&
+    summary.grandTotal !== null && !summary.hasUnknownPrice &&
+    !hasUnverifiedStock && summary.itemsCount > 0;
+  const checkoutButton = $('btn-cart-checkout');
+  if (checkoutButton) checkoutButton.disabled = !canCheckout;
+  const readyHint = $('cart-ready-hint');
+  if (readyHint) {
+    readyHint.textContent = hasUnverifiedStock
+      ? 'Un articolo non ha una scorta verificata nel Magazzino: aggiorna il catalogo.'
+      : canCheckout
+        ? 'Controlla i prodotti, poi scegli il metodo di pagamento.'
+        : 'Inserisci i prezzi mancanti oppure correggi lo sconto prima di continuare.';
+  }
   renderCashChange(summary.grandTotal);
   renderScanModeUi();
+}
 
-  renderPaymentButtons($('cart-payment-primary'), $('cart-payment-secondary'), {
-    disabled: uiState.isRecording || summary.grandTotal === null || summary.hasUnknownPrice,
-    onPay: (method) => handleCheckoutCart(method)
+/**
+ * Passaggio unico di pagamento: niente cinque pulsanti diversi disseminati
+ * tra scheda articolo e carrello. Conferma sempre mercatino e totale.
+ */
+function closeCheckoutDialog() {
+  const dialog = $('checkout-dialog');
+  if (!dialog) return;
+  if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+  else dialog.classList.remove('is-open');
+  uiState.checkoutMode = null;
+}
+
+function openCheckoutDialog(mode) {
+  if (uiState.isRecording || uiState.isSyncing) {
+    showToast('Una sincronizzazione è in corso: verifica prima il risultato.', 'error');
+    return;
+  }
+  if (!ensureMarketSelected()) return;
+  const validMode = mode === 'single' ? 'single' : 'cart';
+  const dialog = $('checkout-dialog');
+  if (!dialog) return;
+  let amount, count;
+  if (validMode === 'cart') {
+    const cart = store.getCart();
+    const summary = computeCartTotals(cart);
+    const missingStock = cart.items.some((item) => {
+      const prod = store.findProductByCode(item.code);
+      return !prod || prod.remaining === null || prod.remaining === undefined;
+    });
+    if (!cart.items.length || missingStock || summary.grandTotal === null || summary.hasUnknownPrice) {
+      showToast('Completa tutti i prezzi e controlla lo sconto.', 'error');
+      renderCartCard();
+      return;
+    }
+    amount = summary.grandTotal;
+    count = summary.itemsCount;
+  } else {
+    const product = uiState.selectedCode && store.findProductByCode(uiState.selectedCode);
+    const total = computeSaleTotal(uiState.unitPrice, uiState.qty, uiState.discount);
+    if (!product || !Number.isInteger(uiState.qty) || uiState.qty <= 0 ||
+        product.remaining === null || product.remaining === undefined ||
+        total === null || uiState.discount > uiState.unitPrice * uiState.qty) {
+      showToast('Verifica disponibilità, quantità, prezzo e sconto.', 'error');
+      return;
+    }
+    amount = total;
+    count = uiState.qty;
+  }
+  uiState.checkoutMode = validMode;
+  $('checkout-title').textContent = validMode === 'cart' ? 'Paga lo scontrino' : 'Paga questo articolo';
+  $('checkout-market').textContent = 'Mercatino: ' + store.getSettings().activeMarket;
+  $('checkout-count').textContent = count + (count === 1 ? ' pezzo' : ' pezzi');
+  $('checkout-total').textContent = formatEur(amount);
+  renderPaymentButtons($('checkout-payment-primary'), $('checkout-payment-secondary'), {
+    onPay: (method) => {
+      if (!uiState.checkoutMode) return;
+      const chosenMode = uiState.checkoutMode;
+      closeCheckoutDialog();
+      if (chosenMode === 'cart') void handleCheckoutCart(method);
+      else void handleRecordSale(method);
+    }
   });
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.classList.add('is-open');
 }
 
 /* ============================================================================
@@ -984,10 +1064,28 @@ function renderCartCard() {
  * ============================================================================ */
 
 function enableDemoMode({ showFeedback = true } = {}) {
-  uiState.demoMode = true;
+  // Mai azzerare coda o carrello reali entrando in Demo.
+  const hasOpenRealWork = store.getPendingQueue().length > 0 ||
+    store.getCart().items.length > 0;
+  if (!uiState.demoMode && hasOpenRealWork) {
+    showToast('Prima della Demo, sincronizza la coda e completa o svuota lo scontrino reale.', 'error');
+    return false;
+  }
+  // Salva il catalogo e il mercatino reali per ripristinarli al termine della prova.
+  // Non salva credenziali aggiuntive, che restano nelle Impostazioni del telefono.
   try {
+    if (!uiState.demoMode) {
+      localStorage.setItem(DEMO_BACKUP_KEY, JSON.stringify({
+        catalog: store.getCatalogState(),
+        activeMarket: store.getSettings().activeMarket
+      }));
+    }
     localStorage.setItem(DEMO_FLAG_KEY, '1');
-  } catch (_) {}
+  } catch (_) {
+    showToast('Non posso salvare lo stato prima della Demo: operazione annullata.', 'error');
+    return false;
+  }
+  uiState.demoMode = true;
   store.clearPendingQueue();
   store.clearCart();
   store.saveCatalogState({
@@ -1007,28 +1105,47 @@ function enableDemoMode({ showFeedback = true } = {}) {
   if (showFeedback) {
     showToast('Modalità Demo attiva! Prova "Simula QR" o tocca un articolo.', 'success');
   }
+  return true;
 }
 
 function exitDemoMode() {
-  uiState.demoMode = false;
+  let previousState = null;
   try {
+    const raw = localStorage.getItem(DEMO_BACKUP_KEY);
+    if (raw) previousState = JSON.parse(raw);
     localStorage.removeItem(DEMO_FLAG_KEY);
+    localStorage.removeItem(DEMO_BACKUP_KEY);
   } catch (_) {}
+  uiState.demoMode = false;
+  // Queste righe riguardano SOLO eventuali scontrini e code dimostrativi.
   store.clearPendingQueue();
   store.clearCart();
-  store.saveCatalogState({
-    spreadsheetName: '',
-    products: [],
-    markets: [],
-    recentSales: [],
-    lastSync: null
-  });
+  if (previousState && previousState.catalog &&
+      Array.isArray(previousState.catalog.products)) {
+    store.saveCatalogState(previousState.catalog);
+    store.saveSettings({ activeMarket: previousState.activeMarket || '' });
+  } else {
+    store.saveCatalogState({
+      spreadsheetName: '',
+      products: [],
+      markets: [],
+      recentSales: [],
+      lastSync: null
+    });
+    store.saveSettings({ activeMarket: '' });
+  }
   renderPendingBadges();
   renderHeaderAndMarkets();
   renderCatalog();
+  renderActiveSaleCard();
   renderCartCard();
-  switchView('settings');
-  showToast('Modalità Demo chiusa. Inserisci URL e PIN del tuo foglio Google.');
+  const settings = store.getSettings();
+  const configured = isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
+  switchView(configured ? 'pos' : 'settings');
+  if (configured && navigator.onLine) void refreshBootstrap({ showFeedback: false });
+  showToast(configured
+    ? 'Demo terminata: ripristinati catalogo e mercatino reali.'
+    : 'Demo terminata: collega la Cassa al gestionale.', 'success');
 }
 
 function applyDemoSales(salesEntries) {
@@ -1106,7 +1223,7 @@ function handleAddToCart() {
   renderCartCard();
   renderCatalog();
   triggerFeedback('ok');
-  showToast(`Nel carrello: ${addedQty}× ${addedName}`, 'success');
+  showToast(`Aggiunto: ${addedQty}× ${addedName}. Apri lo scontrino per incassare.`, 'success');
 }
 
 function handleCartPriceChange(itemId, rawPrice) {
@@ -1145,6 +1262,10 @@ function handleRemoveCartItem(itemId) {
 }
 
 function handleClearCart() {
+  if (store.getCart().items.length > 0 &&
+      !window.confirm('Vuoi svuotare lo scontrino? Gli articoli selezionati verranno rimossi.')) {
+    return;
+  }
   store.clearCart();
   uiState.cashGiven = '';
   uiState.lastBurstCode = null;
@@ -1857,6 +1978,11 @@ function bindEvents() {
   });
 
   $('btn-add-to-cart').addEventListener('click', () => handleAddToCart());
+  $('btn-single-checkout').addEventListener('click', () => openCheckoutDialog('single'));
+  $('btn-cart-checkout').addEventListener('click', () => openCheckoutDialog('cart'));
+  $('btn-close-checkout').addEventListener('click', closeCheckoutDialog);
+  $('btn-back-checkout').addEventListener('click', closeCheckoutDialog);
+  $('checkout-dialog').addEventListener('close', () => { uiState.checkoutMode = null; });
   $('btn-clear-cart').addEventListener('click', () => handleClearCart());
   const floatingCartBtn = $('btn-floating-cart');
   if (floatingCartBtn) {
@@ -2096,8 +2222,13 @@ function init() {
     savedDemo = localStorage.getItem(DEMO_FLAG_KEY) === '1';
   } catch (_) {}
 
-  if (params.get('demo') === '1' || (savedDemo && !hasRealConfig)) {
+  const wantsDemo = params.get('demo') === '1' || savedDemo;
+  const realPendingWork = !savedDemo &&
+    (store.getPendingQueue().length > 0 || store.getCart().items.length > 0);
+  if (wantsDemo && !realPendingWork) {
     const existing = store.getCatalogState();
+    // Se stavamo già usando la Demo, riaprila senza sovrascrivere il backup.
+    uiState.demoMode = savedDemo;
     if (existing.products.length === 0 || params.get('demo') === '1') {
       enableDemoMode({ showFeedback: false });
     } else {
@@ -2110,6 +2241,9 @@ function init() {
     return;
   }
 
+  if (wantsDemo && realPendingWork) {
+    showToast('Modalità Demo non avviata: conserva e sincronizza prima le vendite reali.', 'error');
+  }
   renderPendingBadges();
   renderHeaderAndMarkets();
   renderCatalog();
