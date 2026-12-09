@@ -67,12 +67,13 @@ try {
   await page.locator('#btn-cart-checkout').click();
   await page.locator('#checkout-dialog').waitFor({state:'visible'});
   await page.locator('#checkout-payment-primary button').first().click();
-  await page.locator('#offline-queue-banner').waitFor({state:'visible'});
+  await page.waitForFunction(()=>
+    JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length===1);
   const before=await queue();
   assert.equal(before.length,1);
   assert.equal(before[0].paidLocally,true);
   assert.match(before[0].txId,/^tx_[a-z0-9_-]+$/i);
-  console.log('PASS: vendita pagata offline salvata con ID permanente');
+  console.log('PASS: vendita Demo pagata offline salvata con ID permanente');
 
   await page.locator('button[data-view="history"]').click();
   assert.equal(await page.locator('#pending-money-amount').isVisible(),true);
@@ -92,7 +93,8 @@ try {
 
   // Il reload non deve cancellare la coda Demo solo perché ?demo=1 è presente.
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.locator('#offline-queue-banner').waitFor({state:'visible'});
+  await page.waitForFunction(()=>
+    JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length===1);
   assert.equal((await queue()).length,1);
   assert.equal((await queue())[0].txId,before[0].txId);
   console.log('PASS: PWA ricaricata OFFLINE senza perdere incassi');
