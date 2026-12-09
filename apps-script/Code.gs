@@ -206,8 +206,8 @@ function doPost(e) {
 
 function isMarketActiveFlag_(rawVal) {
   const v = String(rawVal === null || rawVal === undefined ? '' : rawVal).trim().toUpperCase();
-  if (!v) return true; // Retrocompatibile se la colonna U non è ancora compilata
-  return !(v === 'NO' || v === 'N' || v === 'FALSE' || v === '0');
+  // Solo Sì è vendibile: un nuovo prodotto lasciato vuoto NON appare nella cassa.
+  return v === 'SÌ' || v === 'SI' || v === 'TRUE' || v === '1';
 }
 
 function readCatalog_(ss, options) {
@@ -421,10 +421,14 @@ function recordSales_(ss, salesList) {
       errors.push({index:i,txId,code,error:'Lo sconto supera il totale della vendita.'});
       continue;
     }
-    // Quando il conteggio iniziale è ancora vuoto, la giacenza è sconosciuta,
-    // non zero: nessuna quantità viene inventata.
-    
-    if (stockInfo && stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
+    // Senza conteggio iniziale il POS non può sottrarre scorte affidabili.
+    // Impedisce di contare a posteriori le stesse vendite due volte.
+    if (stockInfo.remaining === null || stockInfo.remaining === undefined) {
+      errors.push({index:i,txId,code,codeError:'STOCK_NOT_COUNTED',
+        error:'Conta prima la scorta reale in Magazzino!C per ' + code + '.'});
+      continue;
+    }
+    if (stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
       const avail = Math.max(0, Math.floor(Number(stockInfo.remaining)));
       if (avail <= 0) {
         errors.push({
