@@ -143,7 +143,7 @@ export function extractProductCode(rawText) {
 
 export function generateTxId() {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
-    return 'tx_' + globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    return 'tx_' + globalThis.crypto.randomUUID().replace(/-/g, ''); // ID completo da 128 bit
   }
   const rand = Math.random().toString(36).slice(2, 10);
   return 'tx_' + Date.now().toString(36) + '_' + rand;

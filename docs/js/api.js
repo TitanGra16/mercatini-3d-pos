@@ -89,7 +89,10 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
 
   async function postAction(apiUrl, pin, bodyObj) {
     const cfg = ensureConfig(apiUrl, pin);
-    await ping(apiUrl, pin); // Blocco sicuro PRIMA di qualsiasi scrittura.
+    const handshake = await ping(apiUrl, pin); // Blocco prima di qualsiasi scrittura.
+    if (bodyObj.action === 'undoSale' && handshake.txLedgerVersion !== 1) {
+      throw new Error('Backend non aggiornato per annullamenti sicuri: aggiorna il deployment Apps Script.');
+    }
     return requestWithTimeout(cfg.url, {
       method: 'POST',
       headers: {
@@ -105,6 +108,11 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
   }
 
   async function undoSale(apiUrl, pin, { row, code, txId }) {
+    // Il vecchio backend v2 ignorava txId: il ping con capability esplicita
+    // impedisce di annullare sul deployment precedente per errore.
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(txId || ''))) {
+      throw new Error('Questa vendita non ha un ID verificabile e non può essere annullata dalla Cassa.');
+    }
     return postAction(apiUrl, pin, { action: 'undoSale', row, code, txId });
   }
 

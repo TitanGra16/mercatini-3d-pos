@@ -1,60 +1,60 @@
-# Inventía POS v2 — collegamento Webapp ↔ Google Sheets
+# Inventía POS — attivazione sicura delle vendite con ID permanenti
 
-**Versione in preparazione.** Questi file sono nel ramo `feature/magazzino-semplice-2026-12-09`. Finché non fai la procedura qui sotto, la cassa pubblicata sul ramo `Main` rimane quella precedente. NON usare il vecchio backend per scrivere vendite nel foglio con schede separate.
+**Il backend POS usa le schede `Catalogo`, `Magazzino`, `Registro Vendite` e la nuova scheda tecnica `Transazioni POS [AUTO]`.** Questo intervento serve a prevenire transazioni duplicate nelle code offline e annullamenti della vendita sbagliata. Nessuna quantità o prezzo viene compilato automaticamente.
 
-## Schema Google Sheets richiesto
+## Cosa cambia e cosa rimane intatto
 
-- **Catalogo:** riga 5 intestazioni, righe 6:115 per articoli, riga 116 TOTALI. A codice, B nome, C categoria, D materiale, E variante, I costo (tecnico), J prezzo di listino, U Mercatino Sì/No. I dati tecnici e le vecchie quantità nascoste NON sono le scorte ufficiali.
-- **Magazzino:** riga 5 intestazioni, righe 6:115. A codice, B nome, C pezzi iniziali (manuale), D aggiungi pezzi (gestito da `Magazzino.gs`), E vendite NUOVE, F disponibili, G soglia, H stato. I:J accumulatori nascosti.
-- **Registro Vendite:** righe 5:74 = storico da conservare. Dalla riga **75** le nuove vendite vengono scritte in A:M. Riga TOTALI iniziale 308.
-- **Mercatini & Spese / Costi & Parametri:** mantenute.
+- `Registro Vendite!N4`: intestazione **ID transazione [AUTO]**. Ogni nuova vendita effettuata dalla Cassa salva il proprio ID nella **colonna N**, nascosta per evitare modifiche accidentali.
+- `Transazioni POS [AUTO]`: scheda nascosta, con registro append-only di `VENDITA`, `ANNULLATA` e `PRECEDENTE`. Gli ID restano memorizzati anche dopo annullamento e oltre le ultime 400 vendite.
+- L'annullamento richiede che `ID + riga + codice ART-xxx` coincidano con il Registro. Se una vecchia vendita non ha ID, il pulsante **Annulla** non viene mostrato: verifica manualmente con il gestore.
+- `Registro Vendite!A:M`, formule `I`/`K`, vendite storiche `5:74`, magazzino e prezzi **non vengono convertiti né ricalcolati**.
+- I nuovi movimenti continuano dalla riga **75**. Le vendite precedenti alla migrazione, prive di ID in N, non ricevono ID fittizi.
+- Il modello API resta `inventia-pos-v2`; il ping espone `txLedgerVersion:1` **solo dopo l'attivazione completa**. La Cassa lo controlla prima di permettere l'annullamento.
 
-Il file reale è [Gestione_Mercatini_3D](https://docs.google.com/spreadsheets/d/16W-092Q5ebVMQNzQ5-6Kt1iif_12FD13ABtI913hg8E/edit). **Non inserire quantità, prezzi o costi fittizi:** li compilerai in seguito.
+## 1. Preparazione — solo su COPIA
 
-## Comportamento della cassa
+1. Crea una copia di [Gestione_Mercatini_3D](https://docs.google.com/spreadsheets/d/16W-092Q5ebVMQNzQ5-6Kt1iif_12FD13ABtI913hg8E/edit). **Non provare sul foglio originale.**
+2. Apri **Estensioni → Apps Script** dalla copia. Lascia completamente invariato `Magazzino.gs`, con il suo `onEdit`.
+3. Apri [Code.gs della proposta GitHub #5](https://github.com/TitanGra16/mercatini-3d-pos/blob/feature/tx-ids-persistenti-20261209/apps-script/Code.gs); incollane l'intero contenuto nel file `Code.gs` della COPIA e salva.
+4. Dall'elenco funzioni esegui **`inventiaPreparaTransazioniPOS`**. La funzione è idempotente: prepara la colonna N e il registro tecnico, importa nel registro permanente gli ultimi ID ricordati dalla versione precedente; non modifica le vendite esistenti.
+5. Esegui `inventiaVerificaTransazioniPOS` (sola lettura) e `testLetturaCatalogo` (sola lettura), poi verifica `Registro Vendite!N4` e la scheda tecnica (nascosta).
+6. In una COPIA prova una vendita con scorte di prova solo se necessario, poi verifica che la nuova riga contenga l'ID e che la stessa vendita ripetuta non venga duplicata. Prova un annullamento con l'ID giusto. Scarta la COPIA di prova dopo le verifiche.
+7. Confronta i totali della Dashboard con quelli prima della prova; **non eseguire** `inventiaCongelaStoricoVendite`, `riparaFormuleRegistroVendite` o funzioni legacy di allineamento per questa migrazione.
 
-1. Il catalogo è letto da `Catalogo`, mostrando solo articoli con **nome** e **Mercatino = Sì**. I codici sono quelli reali `ART-xxx`, non i vecchi `3D-xxx` della demo.
-2. La disponibilità proviene da `Magazzino!F` associata per **codice articolo**, non dalla posizione della riga. Senza conteggio in C il prodotto resta visibile ma **non vendibile** (scorta sconosciuta).
-3. Il prezzo di listino è `Catalogo!J`, se presente. Prima di vendere puoi cambiare il prezzo **del singolo articolo**, anche nel carrello; il listino non cambia. Se il listino è vuoto, inserisci manualmente il prezzo di vendita.
-4. Vendite online/offline: la coda conserva gli ID transazione. Quando il server registra la vendita, salva una **fotografia** di nome, categoria, prezzo unitario e costo; le formule di totale/margine restano nelle colonne I/K.
-5. Le nuove vendite partono **solo dalla riga 75**. Non sono cancellabili tramite webapp le righe storiche 5:74.
-6. La funzione legacy **Allinea Foglio ai 31 Articoli Mercatino** è disabilitata e non deve essere più eseguita.
+## 2. Attivazione definitiva
 
-## Installazione sicura — prima su una COPIA del foglio
+1. Crea un **backup fresco del file originale** e verifica che non ci siano altre persone a registrare vendite durante l'aggiornamento.
+2. Nell'editor Apps Script del **foglio originale**, aggiorna **solo `Code.gs`** con il contenuto della proposta #5. Non eliminare, rinominare o sostituire `Magazzino.gs`.
+3. Esegui una volta **`inventiaPreparaTransazioniPOS`**. La funzione controllerà le intestazioni, nasconderà la colonna N e la scheda tecnica e importerà gli ID precedenti ricordati dal backend. Poi esegui **`inventiaVerificaTransazioniPOS`** e `testLetturaCatalogo`.
+4. Apri **Esegui il deployment → Gestisci deployment → Modifica (matita) → Versione: Nuova versione → Esegui il deployment**. Conserva l'URL `/exec` esistente e il PIN già configurato.
+5. Verifica la Cassa: **Impostazioni → Testa connessione**, poi **Aggiorna catalogo**. Il ping deve contenere `txLedgerVersion:1` (la Cassa utilizza questo controllo automaticamente per Annulla).
+6. Dopo l'attivazione e i test finali, integra la PR #5 in `Main` per pubblicare la webapp aggiornata su GitHub Pages; chiudi e riapri la PWA sul telefono.
 
-1. Fai una copia del foglio originale (File → Crea una copia). Non provare sul foglio reale.
-2. Apri **Estensioni → Apps Script** dalla copia. Mantieni **`Magazzino.gs`** già funzionante. Verifica che ci sia un solo `onEdit(e)` e un solo `onOpen(e)` (sono in `Magazzino.gs`).
-3. Apri [Code.gs del ramo di prova](https://github.com/TitanGra16/mercatini-3d-pos/blob/feature/magazzino-semplice-2026-12-09/apps-script/Code.gs); sostituisci tutto il contenuto del vecchio `Code.gs` nel progetto Apps Script della **copia**. Non sostituire `Magazzino.gs`.
-4. Salva. Seleziona `testLetturaCatalogo` e premi **Esegui**; deve leggere il Catalogo e il Magazzino senza errori. NON eseguire `allineaCatalogoMercatini` o `riparaFormuleRegistroVendite` (sono disabilitate).
-5. Verifica che i totali della Dashboard e i valori storici siano coerenti con il backup. Prima che in futuro modifichi i prezzi di listino, è necessario congelare **i prezzi storici**. Sulla copia, dopo aver verificato gli importi, puoi eseguire manualmente `inventiaCongelaStoricoVendite`: converte in valori fissi D/E/G/J solo nello storico 5:74. **Non viene eseguito automaticamente.** Controlla di nuovo i totali dopo l'esecuzione.
-6. Se `Magazzino.gs` non fosse già attivo sulla copia, segui anche [GUIDA-MAGAZZINO.md](./GUIDA-MAGAZZINO.md) per configurarlo.
-7. Testa la lettura del catalogo, un articolo con Mercatino = No, un articolo senza scorta e un articolo senza prezzo. Non provare una vendita reale: puoi fare prove su una copia con dati temporanei, poi scartare la copia.
+**Attenzione:** senza la nuova funzione `inventiaPreparaTransazioniPOS`, il backend aggiornato rifiuta le nuove vendite per sicurezza. Completa il setup prima di aggiornare il deployment.
 
-## Installazione definitiva — solo dopo i test
+## Se compare un errore
 
-1. Crea un **nuovo backup** del file originale.
-2. Sul **progetto Apps Script del foglio originale**, aggiorna solo `Code.gs` al file del ramo di prova. Mantieni `Magazzino.gs` e i suoi dati. Esegui `testLetturaCatalogo`.
-3. Dopo aver confrontato i valori finanziari col backup, esegui manualmente `inventiaCongelaStoricoVendite` una sola volta per fissare lo storico. Verifica incassi, costi e utili dopo la migrazione. Non aggiungere quantità fittizie.
-4. Se non è presente `API_PIN` nelle **Proprietà script**, esegui `setupPin`. **Non comunicare il PIN in chat, nel repository o in screenshot.**
-5. Vai su **Esegui il deployment → Gestisci deployment → Modifica (matita) → Versione: Nuova versione → Esegui il deployment**. Conserva l'URL `/exec` esistente. Se non esiste un deployment, crea **App web**, esegui come **Io** e imposta l'accesso necessario per la cassa; proteggi il PIN.
-6. Apri il vecchio URL `/exec` tramite **Impostazioni → Testa ping** solo *dopo* la pubblicazione v2. Il ping deve essere compatibile con lo schema `inventia-pos-v2`.
-7. Soltanto dopo il deployment v2, integra le modifiche GitHub in `Main` per aggiornare GitHub Pages. Ricarica la PWA sul telefono (eventualmente chiudila/riaprila) e premi **Aggiorna catalogo**.
-8. Prima delle vendite reali, conta i pezzi iniziali nel Magazzino. I prodotti senza conteggio non possono essere venduti, per evitare stock falsi o doppie sottrazioni.
+| Messaggio | Cosa fare |
+| --- | --- |
+| `Registro ID POS non configurato` | Esegui `inventiaPreparaTransazioniPOS` nello stesso Apps Script del foglio corretto. |
+| `ID transazione mancante o non valido` | Aggiorna la Cassa; conserva la vendita nella coda e non inserirla manualmente senza verifica. |
+| `ID della vendita diverso o assente` | Non cancellare la riga: qualcuno potrebbe averla modificata oppure è antecedente alla migrazione. |
+| `ID già usato per un altro articolo` | Non inviare nuovamente; segnala l'anomalia al gestore. |
+| `Backend non aggiornato per annullamenti sicuri` | Controlla che il deployment Apps Script punti alla nuova versione e che il setup sia completo. |
+| Interruzione internet dopo il pagamento | Non creare una seconda vendita: il client ritenterà con lo stesso ID e il backend rileverà l'eventuale registrazione già avvenuta. |
 
-## Sicurezza e note operative
+## Regole permanenti
 
-- La webapp v2 verifica il campo `schema` con un **ping sicuro** prima di inviare vendite o effettuare il bootstrap. Se trova il vecchio backend, non invia nessun POST.
-- Il backend v2 rifiuta richieste senza `clientSchema: inventia-pos-v2`; quindi anche una vecchia cache PWA non può registrare vendite nella nuova struttura.
-- Non cancellare o riordinare righe di Catalogo/Magazzino; lascia associati i dati al loro codice univoco.
-- Lo storico precedente alla riga 75 è intoccabile dai percorsi di vendita e annullamento della webapp, ma le formule storiche dei prezzi **vanno congelate manualmente** prima di cambiare il listino (punto 3).
-- In modalità offline le vendite restano sul dispositivo: la disponibilità del foglio cambia **solo dopo la sincronizzazione**.
-- Se il backend rifiuta una vendita per scorta o prezzo, la coda conserva la riga rifiutata. Verifica e risolvi l'anomalia, non riscrivere manualmente sullo storico.
-- Il PIN non è un sostituto della prudenza con dati e autorizzazioni. Non attivare la webapp v2 mentre il vecchio Code.gs è ancora pubblicato.
+- Non scrivere, cancellare o ordinare manualmente la colonna **N** e la scheda **Transazioni POS [AUTO]**: non sono un registro vendite compilabile.
+- Non cancellare le righe storiche o modificare codici ART per correggere uno scontrino.
+- Una vendita **annullata** non può tornare in vita via replay offline usando lo stesso ID. Per registrare un nuovo acquisto devi usare la Cassa, che genera un nuovo ID.
+- Se una vendita precedente alla migrazione non ha l'ID, l'annullamento richiede una verifica manuale; **non inventare un ID retroattivo**.
+- Il registro aggiuntivo non è un sostituto del backup e non impedisce a chi ha accesso completo al foglio di modificarlo: segui anche le regole della `GUIDA OPERATIVA`.
 
-## Test del repository
+## Test automatici
 
 ```bash
 node --test tests/*.test.mjs
 ```
 
-La pipeline `.github/workflows/devsecops.yml` controlla sintassi e suite test su pull request. La prova in Apps Script nel tuo Google Sheet richiede comunque la procedura sopra.
+I test includono ID duplicati nel medesimo batch, retry dopo perdita della risposta, conversione di vecchi ID, annullamento vincolato, riutilizzo sicuro della riga e assenza di scritture sulle vendite storiche.
