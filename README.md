@@ -42,3 +42,17 @@ node --test tests/*.test.mjs
 ```
 
 Per le stampe, vedi [guida Magazzino](apps-script/GUIDA-MAGAZZINO.md).
+
+## Etichette QR — come usarle
+
+Apri **Cassa → Etichette**, oppure `docs/labels.html` nella webapp. La sezione è indipendente dalle vendite e **non cambia inventario, prezzi o storico**.
+
+1. Premi **Aggiorna catalogo** per recuperare gli articoli dal gestionale. Se sei offline, puoi stampare i dati dell'ultimo aggiornamento, ma controlla che i prezzi non siano cambiati.
+2. Cerca per codice `ART-xxx`, nome, categoria o variante. Premi **Seleziona risultati** per includere gli articoli visibili, oppure spunta soltanto quelli desiderati. La ricerca non rimuove le selezioni già fatte.
+3. Per ciascun articolo selezionato scegli da **1 a 20 copie**; un solo ordine di stampa può contenere al massimo **200 etichette**.
+4. Scegli **A4 Standard (4 per riga)** o **Compatto (5 per riga)**. Decidi se mostrare il prezzo di listino e il colore/variante.
+5. Controlla l'anteprima, quindi **Stampa / PDF**. Da browser puoi scegliere una stampante oppure **Salva come PDF**.
+
+I QR contengono **esattamente il codice ART** usato dal lettore della Cassa. Un prezzo vuoto nel Catalogo resta vuoto sull'etichetta (non viene inventato). Sono esclusi i prodotti `Mercatino = No`, i codici demo e le righe senza nome. La stampa non richiede un conteggio del Magazzino.
+
+Se la Cassa è in **modalità Demo**, esci dalla Demo prima di stampare etichette reali. Se non compaiono i prodotti, collega la Cassa al Google Sheets da **Impostazioni** e torna a **Etichette → Aggiorna catalogo**.
