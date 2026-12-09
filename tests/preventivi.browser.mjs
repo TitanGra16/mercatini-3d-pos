@@ -47,6 +47,7 @@ try {
   await first.locator('[data-key="qty"]').fill('2');
   await first.locator('[data-key="internalCost"]').fill('4');
   await first.locator('[data-key="salePrice"]').fill('10');
+  await page.locator('#add-extra').scrollIntoViewIfNeeded();
   await page.locator('#add-extra').click();
   const extra = page.locator('#lines-editor tr').last();
   await extra.locator('[data-key="name"]').fill('Pacchetto regalo');
