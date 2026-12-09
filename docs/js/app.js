@@ -1246,6 +1246,8 @@ function exitDemoMode() {
   // Queste righe riguardano SOLO eventuali scontrini e code dimostrativi.
   store.clearPendingQueue();
   store.clearCart();
+  try { clearDemoReceipts(localStorage); } catch (_) {}
+  renderLastReceiptAction();
   if (previousState && previousState.catalog &&
       Array.isArray(previousState.catalog.products)) {
     store.saveCatalogState(previousState.catalog);
@@ -1309,7 +1311,8 @@ function applyDemoSales(salesEntries) {
       discount: entry.discount,
       total,
       payment: entry.payment,
-      note: entry.note
+      note: entry.note,
+      txId: entry.txId
     });
   }
 
@@ -1317,6 +1320,7 @@ function applyDemoSales(salesEntries) {
     products,
     recentSales: recentSales.slice(0, 20)
   });
+  updateReceiptRecords(confirmReceiptLines, salesEntries.map(entry => entry.txId));
 }
 
 function handleAddToCart() {
@@ -1426,6 +1430,10 @@ async function handleCheckoutCart(paymentMethod) {
     return;
   }
 
+  // snapshot post-pagamento: include l'intero scontrino e lo sconto ripartito per riga.
+  const paidCash = /contanti/i.test(paymentMethod) ? $('cart-cash-given')?.value : null;
+  rememberReceipt(entries, { cashReceived: paidCash });
+
   const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
   uiState.isRecording = false;
   uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
@@ -1496,6 +1504,9 @@ async function handleRecordSale(paymentMethod) {
     renderActiveSaleCard();
     return;
   }
+
+  // La ricezione del pagamento è già registrata nella coda prima di offrire la stampa.
+  rememberReceipt([entry]);
 
   const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
   uiState.isRecording = false;
@@ -1578,6 +1589,8 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
+    // Solo i txId confermati dal backend possono diventare "registrati" sulla ricevuta.
+    updateReceiptRecords(confirmReceiptLines, doneIds);
     if (rejectedErrors.length) store.markPendingSyncErrors(rejectedErrors);
     const backupOk = await saveOfflineRecoveryCopy();
     store.saveCatalogState({
