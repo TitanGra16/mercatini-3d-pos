@@ -256,3 +256,19 @@ a { color: inherit; }
   .paper-footer { margin-top: 16mm; }
   a[href]::after { display: none !important; }
 }
+
+
+/* Emissione manuale di ricevute collegate ai preventivi, solo dopo incasso. */
+.quote-receipt-panel { background:#f6faf8; border:1px solid #b8d7ce; }
+.quote-receipt-panel .field select {
+  border:1px solid #cededd; border-radius:9px; background:#fff; color:#1d3c45;
+  width:100%; padding:11px 12px; min-height:42px; font-size:14px;
+}
+.quote-receipt-panel .quote-payment-summary { justify-content:center; gap:5px; background:#fff;
+  padding:12px; border-radius:9px; border:1px solid #d6e5df; }
+.quote-payment-summary strong { font-size:19px; color:#235e54; font-variant-numeric:tabular-nums; }
+.quote-payment-summary span { font-size:12px; }
+.quote-receipt-confirm { background:#e6f4ee; border-radius:10px; padding:13px 15px; }
+.quote-receipt-confirm span { display:flex; align-items:flex-start; gap:9px; font-size:13px; line-height:1.55; }
+.quote-receipt-confirm input { width:20px; height:20px; min-height:0; flex:0 0 20px; margin:0; }
+.quote-receipt-buttons { margin-top:17px; justify-content:flex-start; }
