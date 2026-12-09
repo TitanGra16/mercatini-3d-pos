@@ -119,3 +119,17 @@ button { cursor:pointer; }
   .items-table tr { break-inside:avoid; page-break-inside:avoid; }
   .receipt-sheet[data-format="a4"] .receipt-border-top { margin:-12mm -10mm 9mm; }
 }
+
+
+/* Preventivo di origine e dettaglio dell'acconto nella ricevuta non fiscale. */
+.quote-origin { margin:13px 0 2px; padding:10px 0; border-bottom:1px dashed #b6c8c8; display:grid; gap:7px; }
+.quote-origin > div { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+.quote-origin span { font-size:10px; color:#70858a; }
+.quote-origin strong { text-align:right; font-size:11px; overflow-wrap:anywhere; }
+.receipt-totals .manual-paid { border-top:1px dashed #a6c5be; padding-top:11px; font-size:12px; }
+.receipt-totals .manual-paid strong { color:#236456; font-size:14px; }
+.receipt-sheet[data-format="a4"] .quote-origin span,
+.receipt-sheet[data-format="a4"] .quote-origin strong { font-size:13px; }
+@media print {
+ .quote-origin { break-inside:avoid; page-break-inside:avoid; }
+}

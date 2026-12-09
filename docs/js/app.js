@@ -1991,6 +1991,7 @@ function renderHistory() {
         const invalid = status === 'annullata' || status === 'non_verificabile';
         const label = status === 'confermata' ? 'Confermata su Google Sheets'
           : status === 'in_attesa' ? 'Da sincronizzare / verificare'
+          : status === 'manuale' ? 'Preventivo saldato · dichiarato manualmente, non registrato nel POS'
           : status === 'annullata' ? 'Annullata: non ristampabile'
           : status === 'demo' || status === 'demo_offline' ? 'SIMULAZIONE'
           : 'Stato non verificabile';

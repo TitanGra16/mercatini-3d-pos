@@ -1,5 +1,7 @@
 /* Inventía · Preventivi cliente. Solo dati locali: nessuna API, vendita o storage automatico. */
 'use strict';
+import { buildQuoteReceipt, normalizedQuoteKey } from './quote-receipts.js';
+import { saveReceipt, readReceipts } from './receipts.js';
 
 const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
@@ -9,7 +11,7 @@ const FIELDS = [
   'business-name', 'business-tagline', 'business-phone', 'business-email', 'business-address',
   'quote-number', 'quote-date', 'quote-expiry', 'delivery-date',
   'client-name', 'client-phone', 'client-email', 'client-address', 'delivery-method',
-  'global-discount', 'shipping-fee', 'other-fees', 'tax-amount', 'deposit',
+  'global-discount', 'shipping-fee', 'other-fees', 'tax-amount',
   'payment-terms', 'quote-notes', 'quote-terms'
 ];
 const linesContainer = $('lines-editor');
@@ -212,9 +214,7 @@ function render() {
   const shipping = nonNegativeCents('shipping-fee');
   const other = nonNegativeCents('other-fees');
   const tax = nonNegativeCents('tax-amount');
-  const deposit = nonNegativeCents('deposit');
   const total = Math.max(0, subtotal - discount + shipping + other + tax);
-  const balance = Math.max(0, total - deposit);
   appendText('editor-total', currency(total));
   appendText('p-subtotal', currency(subtotal));
   appendText('p-total', currency(total));
@@ -224,8 +224,6 @@ function render() {
   setOptionalRow('p-shipping-wrap', 'p-shipping', shipping ? currency(shipping) : '');
   setOptionalRow('p-other-wrap', 'p-other', other ? currency(other) : '');
   setOptionalRow('p-tax-wrap', 'p-tax', tax ? currency(tax) : '');
-  setOptionalRow('p-deposit-wrap', 'p-deposit', deposit ? currency(deposit) : '');
-  setOptionalRow('p-balance-wrap', 'p-balance', deposit ? currency(balance) : '');
   for (const [row, target, key] of [
     ['p-notes-wrap','p-notes','quote-notes'],
     ['p-payment-wrap','p-payment','payment-terms'],
@@ -252,9 +250,76 @@ function validateQuote() {
   const subtotal = lines.reduce((acc, line) => acc + cents(line.salePrice) * (Number.isInteger(line.qty) ? line.qty : 0), 0);
   if (nonNegativeCents('global-discount') > subtotal) return 'Lo sconto supera il subtotale delle voci.';
   const total = subtotal - nonNegativeCents('global-discount') + nonNegativeCents('shipping-fee') + nonNegativeCents('other-fees') + nonNegativeCents('tax-amount');
-  if (nonNegativeCents('deposit') > total) return "L'acconto richiesto è superiore al totale preventivo.";
   return '';
 }
+/* Ricevuta da preventivo: conferma manuale del pagamento, nessuna nuova vendita POS. */
+function quoteSnapshot() {
+  return {
+    format: 'inventia-preventivo-v1',
+    createdAt: new Date().toISOString(),
+    fields: Object.fromEntries(FIELDS.map(id => [id, $(id).value])),
+    lines: readLines()
+  };
+}
+function activeQuoteTotalCents() {
+  const values = readLines().reduce((sum, line) => {
+    return sum + (Number.isInteger(line.qty) && line.qty > 0
+      ? cents(line.salePrice) * line.qty : 0);
+  }, 0);
+  return Math.max(0, values - nonNegativeCents('global-discount') +
+    nonNegativeCents('shipping-fee') + nonNegativeCents('other-fees') +
+    nonNegativeCents('tax-amount'));
+}
+function existingQuoteReceipt() {
+  const number = normalizedQuoteKey($('quote-number').value);
+  return number ? readReceipts(localStorage).find(rec =>
+    rec.kind === 'quote-manual' && rec.quoteKey === number) : null;
+}
+function closeQuoteReceiptPanel() {
+  $('quote-receipt-panel').hidden = true;
+  $('quote-receipt-confirmed').checked = false;
+}
+function openQuoteReceiptPanel() {
+  const err = validateQuote();
+  if (err) return showStatus(err,true);
+  $('quote-receipt-panel').hidden = false;
+  $('quote-receipt-confirmed').checked = false;
+  $('quote-receipt-order-total').textContent = currency(activeQuoteTotalCents());
+  $('quote-receipt-cash').value = '';
+  $('quote-receipt-panel').scrollIntoView({behavior:'auto',block:'start'});
+}
+function createPaidQuoteReceipt() {
+  const err = validateQuote();
+  if (err) return showStatus(err,true);
+  if (!$('quote-receipt-confirmed').checked) {
+    return showStatus('Conferma prima di aver ricevuto il pagamento completo.',true);
+  }
+  try {
+    const snapshot = quoteSnapshot();
+    const existing = existingQuoteReceipt();
+    if (existing) {
+      if (existing.totalCents !== activeQuoteTotalCents() ||
+          existing.clientName !== snapshot.fields['client-name'].trim() ||
+          existing.businessName !== snapshot.fields['business-name'].trim()) {
+        throw new Error('Il preventivo è cambiato dopo la ricevuta: non posso emettere un doppione con importi diversi.');
+      }
+      showStatus('Ricevuta già emessa: apro la copia originale, senza duplicare il pagamento.',false);
+      window.location.assign('./ricevuta.html?id='+encodeURIComponent(existing.id));
+      return;
+    }
+    const receipt = buildQuoteReceipt(snapshot, {
+      payment:$('quote-receipt-payment').value,
+      cashReceived:$('quote-receipt-cash').value
+    });
+    saveReceipt(localStorage,receipt);
+    closeQuoteReceiptPanel();
+    changed = false;
+    window.location.assign('./ricevuta.html?id='+encodeURIComponent(receipt.id));
+  } catch (error) {
+    showStatus(error instanceof Error ? error.message : 'Impossibile creare la ricevuta.',true);
+  }
+}
+
 function exportJson() {
   const obj = {
     format: 'inventia-preventivo-v1',
@@ -277,6 +342,7 @@ function exportJson() {
   showStatus('Bozza esportata sul dispositivo. Il file JSON contiene i dati del cliente: non pubblicarlo su GitHub e non inviarlo al cliente.', false);
 }
 function applyDraft(obj) {
+  closeQuoteReceiptPanel();
   if (!obj || obj.format !== 'inventia-preventivo-v1' || !obj.fields || !Array.isArray(obj.lines)) {
     throw new Error('Il file non è una bozza Inventía compatibile.');
   }
@@ -304,6 +370,7 @@ function applyDraft(obj) {
   changed = false;
 }
 function resetQuote() {
+  closeQuoteReceiptPanel();
   $('quote-form').reset();
   linesContainer.replaceChildren();
   const now = new Date();
@@ -314,6 +381,10 @@ function resetQuote() {
   changed = false;
   showStatus('', false);
 }
+$('open-quote-receipt').addEventListener('click', openQuoteReceiptPanel);
+$('close-quote-receipt').addEventListener('click', closeQuoteReceiptPanel);
+$('create-quote-receipt').addEventListener('click', createPaidQuoteReceipt);
+$('quote-form').addEventListener('input', () => { if (!$('quote-receipt-panel').hidden) $('quote-receipt-order-total').textContent = currency(activeQuoteTotalCents()); });
 $('quote-form').addEventListener('submit', (e) => e.preventDefault());
 $('quote-form').addEventListener('input', () => { changed = true; render(); });
 $('quote-form').addEventListener('change', () => { changed = true; render(); });

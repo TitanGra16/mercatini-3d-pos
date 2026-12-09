@@ -153,6 +153,7 @@ export function voidReceiptLines(storage, txIds) {
 export function receiptStatus(receipt) {
   if (!receipt || !Array.isArray(receipt.lines) || !receipt.lines.length) return 'non_verificabile';
   if (receipt.lines.some(line => line.voided)) return 'annullata';
+  if (receipt.kind === 'quote-manual') return 'manuale';
   if (receipt.demo) return receipt.lines.every(line => line.confirmed) ? 'demo' : 'demo_offline';
   return receipt.lines.every(line => line.confirmed) ? 'confermata' : 'in_attesa';
 }

@@ -38,10 +38,42 @@
         <label class="button button-outline file-upload" for="import-quote">Carica bozza</label>
         <input id="import-quote" type="file" accept=".json,application/json" hidden>
         <button id="print-quote" type="button" class="button button-primary">Stampa / PDF</button>
+        <button id="open-quote-receipt" type="button" class="button button-outline">Ricevuta da preventivo</button>
       </div>
     </section>
     <p class="privacy-note no-print">I dati del cliente restano sul dispositivo mentre compili: questa pagina non li invia a GitHub o a Google Sheets. La bozza viene salvata solo se premi «Salva bozza» e va custodita perché contiene contatti personali.</p>
     <div id="status-message" class="status-message no-print" role="status" aria-live="polite"></div>
+    <section id="quote-receipt-panel" class="panel quote-receipt-panel no-print" hidden aria-labelledby="quote-receipt-title">
+      <div class="panel-heading"><span class="step-number">05</span><h2 id="quote-receipt-title">Ricevuta collegata al preventivo</h2></div>
+      <p class="field-help">Questa funzione riprende articoli, confezioni regalo, personalizzazioni, prezzi e sconti dal preventivo. <strong>Usala solo se il pagamento è già avvenuto.</strong> La ricevuta è NON FISCALE e non registra automaticamente la vendita nel POS, nel Registro o nel Magazzino.</p>
+      <div class="form-grid">
+        <label class="field">Metodo del pagamento effettivo
+          <select id="quote-receipt-payment" required>
+            <option value="Contanti">Contanti</option>
+            <option value="POS / Carta">POS / Carta</option>
+            <option value="Satispay">Satispay</option>
+            <option value="Bonifico">Bonifico</option>
+            <option value="Altro">Altro</option>
+          </select>
+        </label>
+        <div class="field quote-payment-summary" role="status">
+          <span>Importo da incassare per intero</span><strong id="quote-receipt-order-total">—</strong>
+        </div>
+        <label class="field">Contanti ricevuti (€) · facoltativo
+          <input id="quote-receipt-cash" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Per calcolare il resto">
+        </label>
+
+        <label class="field full quote-receipt-confirm">
+          <span><input id="quote-receipt-confirmed" type="checkbox"> Confermo di aver ricevuto il pagamento completo del preventivo e verificato tutti i prezzi.</span>
+        </label>
+      </div>
+      <div class="toolbar quote-receipt-buttons">
+        <button id="close-quote-receipt" type="button" class="button button-outline">Annulla</button>
+        <button id="create-quote-receipt" type="button" class="button button-primary">Crea ricevuta non fiscale</button>
+      </div>
+      <p class="field-help">Il nome cliente sarà presente nella ricevuta e salvato localmente sul dispositivo; telefono, email, indirizzo e costi interni non vengono copiati. Una ricevuta già creata per lo stesso numero di preventivo può essere ristampata, ma non viene duplicata su questo dispositivo.</p>
+    </section>
+
 
     <div class="workspace">
       <section class="editor no-print" aria-label="Compilazione preventivo">
@@ -149,11 +181,9 @@
               <label class="field">IVA/imposte, solo se dovute (€)
                 <input id="tax-amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Non automatica">
               </label>
-              <label class="field">Acconto richiesto (€)
-                <input id="deposit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
-              </label>
+
               <label class="field">Modalità di pagamento
-                <input id="payment-terms" type="text" maxlength="200" placeholder="Es. acconto alla conferma, saldo al ritiro">
+                <input id="payment-terms" type="text" maxlength="200" placeholder="Es. pagamento completo alla consegna">
               </label>
               <label class="field full">Note e personalizzazioni
                 <textarea id="quote-notes" maxlength="1800" rows="3" placeholder="Materiali, colori, richieste, tempi di lavorazione..."></textarea>
@@ -218,8 +248,7 @@
               <div id="p-other-wrap" hidden><span>Altri addebiti</span><strong id="p-other"></strong></div>
               <div id="p-tax-wrap" hidden><span>Imposte / IVA</span><strong id="p-tax"></strong></div>
               <div class="grand-total"><span>TOTALE PREVENTIVO</span><strong id="p-total">0,00 €</strong></div>
-              <div id="p-deposit-wrap" hidden><span>Acconto richiesto</span><strong id="p-deposit"></strong></div>
-              <div id="p-balance-wrap" hidden><span>Saldo dopo acconto</span><strong id="p-balance"></strong></div>
+
             </div>
           </div>
           <footer class="paper-footer">
