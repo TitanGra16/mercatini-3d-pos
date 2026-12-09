@@ -25,3 +25,5 @@ jobs:
         run: npx playwright install chromium --with-deps
       - name: Execute offline/mobile browser smoke
         run: node tests/browser-smoke.mjs
+      - name: Verify printable customer quotes
+        run: node tests/preventivi.browser.mjs

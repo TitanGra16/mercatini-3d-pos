@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'">
+  <meta name="theme-color" content="#2F767C">
+  <meta name="description" content="Inventía: preventivi personalizzati con articoli, confezioni regalo, accessori e stampa professionale A4.">
+  <title>Preventivi cliente — Inventía</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./preventivi.css">
+</head>
+<body>
+  <header class="app-header no-print">
+    <div class="topbar-content">
+      <a class="brand-link" href="./index.html" aria-label="Inventía — torna alla Cassa">
+        <span class="brand-emblem" aria-hidden="true">✦</span>
+        <span><strong>Inventía</strong><small>L'arte di creare emozioni</small></span>
+      </a>
+      <nav class="head-links" aria-label="Altre pagine">
+        <a href="./index.html">Cassa</a>
+        <a href="./labels.html">Etichette</a>
+        <span aria-current="page">Preventivi</span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="page-intro no-print">
+      <div>
+        <span class="eyebrow">STRUMENTI INVENTÍA</span>
+        <h1>Preventivo personalizzato</h1>
+        <p>Prepara l'offerta, aggiungi ogni articolo e dettaglio, poi stampa un preventivo elegante per il cliente.</p>
+      </div>
+      <div class="toolbar" role="group" aria-label="Azioni preventivo">
+        <button id="new-quote" type="button" class="button button-outline">Nuovo</button>
+        <button id="export-quote" type="button" class="button button-outline">Salva bozza</button>
+        <label class="button button-outline file-upload" for="import-quote">Carica bozza</label>
+        <input id="import-quote" type="file" accept=".json,application/json" hidden>
+        <button id="print-quote" type="button" class="button button-primary">Stampa / PDF</button>
+      </div>
+    </section>
+    <p class="privacy-note no-print">I dati del cliente restano sul dispositivo mentre compili: questa pagina non li invia a GitHub o a Google Sheets. La bozza viene salvata solo se premi «Salva bozza» e va custodita perché contiene contatti personali.</p>
+    <div id="status-message" class="status-message no-print" role="status" aria-live="polite"></div>
+
+    <div class="workspace">
+      <section class="editor no-print" aria-label="Compilazione preventivo">
+        <form id="quote-form" autocomplete="off">
+          <div class="panel">
+            <div class="panel-heading"><span class="step-number">01</span><h2>La tua attività</h2></div>
+            <div class="form-grid">
+              <label class="field full">Nome attività
+                <input id="business-name" type="text" value="Inventía" maxlength="100">
+              </label>
+              <label class="field full">Sottotitolo / payoff
+                <input id="business-tagline" type="text" value="L'arte di creare emozioni" maxlength="160">
+              </label>
+              <label class="field">Telefono attività
+                <input id="business-phone" type="tel" maxlength="80" placeholder="Numero attività">
+              </label>
+              <label class="field">Email attività
+                <input id="business-email" type="email" maxlength="160" placeholder="Email attività">
+              </label>
+              <label class="field full">Indirizzo / sede (facoltativo)
+                <input id="business-address" type="text" maxlength="240" placeholder="Indirizzo da mostrare al cliente">
+              </label>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-heading"><span class="step-number">02</span><h2>Preventivo e cliente</h2></div>
+            <div class="form-grid">
+              <label class="field">Numero preventivo
+                <input id="quote-number" type="text" maxlength="48" placeholder="Es. PREV-2026-001">
+              </label>
+              <label class="field">Data
+                <input id="quote-date" type="date">
+              </label>
+              <label class="field">Valido fino al
+                <input id="quote-expiry" type="date">
+              </label>
+              <label class="field">Consegna prevista
+                <input id="delivery-date" type="date">
+              </label>
+              <label class="field full">Nome cliente <span class="required">*</span>
+                <input id="client-name" type="text" maxlength="160" placeholder="Nome e cognome / azienda">
+              </label>
+              <label class="field">Telefono cliente
+                <input id="client-phone" type="tel" maxlength="80" placeholder="Telefono / WhatsApp">
+              </label>
+              <label class="field">Email cliente
+                <input id="client-email" type="email" maxlength="160" placeholder="Email cliente">
+              </label>
+              <label class="field full">Indirizzo cliente (facoltativo)
+                <input id="client-address" type="text" maxlength="240" placeholder="Indirizzo o località">
+              </label>
+              <label class="field full">Modalità di consegna
+                <input id="delivery-method" type="text" maxlength="180" placeholder="Es. ritiro al mercatino">
+              </label>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-heading align-heading">
+              <div class="heading-left"><span class="step-number">03</span><h2>Articoli e dettagli</h2></div>
+              <div class="line-actions">
+                <button id="add-item" type="button" class="button button-small button-primary">+ Articolo</button>
+                <button id="add-extra" type="button" class="button button-small button-outline">+ Dettaglio / extra</button>
+              </div>
+            </div>
+            <p class="field-help">Ogni articolo ha un gruppo (1, 2, 3...). Usa lo stesso numero di gruppo per confezione regalo, personalizzazione o accessori collegati a quell'articolo.</p>
+            <div class="lines-scroll">
+              <table class="entry-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Gr.</th>
+                    <th scope="col">Tipo voce</th>
+                    <th scope="col">Articolo / dettaglio</th>
+                    <th scope="col">Variante / note</th>
+                    <th scope="col">Qtà</th>
+                    <th scope="col">Costo interno /u.</th>
+                    <th scope="col">Prezzo cliente /u.</th>
+                    <th scope="col">Totale cliente</th>
+                    <th scope="col"><span class="visually-hidden">Rimuovi</span></th>
+                  </tr>
+                </thead>
+                <tbody id="lines-editor"></tbody>
+              </table>
+            </div>
+            <div class="internal-summary">
+              <div><small>Costo interno voci</small><strong id="internal-cost">—</strong></div>
+              <div><small>Margine stimato prima delle imposte</small><strong id="internal-margin">—</strong></div>
+            </div>
+            <p class="field-help">I costi interni e il margine <strong>non compaiono nel documento stampato</strong>. Inserisci 0 quando il costo è effettivamente nullo; lascia vuoto se non lo conosci.</p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-heading"><span class="step-number">04</span><h2>Totale e condizioni</h2></div>
+            <div class="form-grid">
+              <label class="field">Sconto complessivo (€)
+                <input id="global-discount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
+              </label>
+              <label class="field">Consegna extra (€)
+                <input id="shipping-fee" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
+              </label>
+              <label class="field">Altri addebiti (€)
+                <input id="other-fees" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
+              </label>
+              <label class="field">IVA/imposte, solo se dovute (€)
+                <input id="tax-amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Non automatica">
+              </label>
+              <label class="field">Acconto richiesto (€)
+                <input id="deposit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00">
+              </label>
+              <label class="field">Modalità di pagamento
+                <input id="payment-terms" type="text" maxlength="200" placeholder="Es. acconto alla conferma, saldo al ritiro">
+              </label>
+              <label class="field full">Note e personalizzazioni
+                <textarea id="quote-notes" maxlength="1800" rows="3" placeholder="Materiali, colori, richieste, tempi di lavorazione..."></textarea>
+              </label>
+              <label class="field full">Condizioni del preventivo
+                <textarea id="quote-terms" maxlength="1500" rows="2" placeholder="Validità, approvazione, modalità di consegna..."></textarea>
+              </label>
+            </div>
+            <div class="total-strip"><span>Totale per il cliente</span><strong id="editor-total">0,00 €</strong></div>
+          </div>
+        </form>
+      </section>
+
+      <section class="preview-side" aria-label="Anteprima preventivo">
+        <div class="preview-label no-print"><span>ANTEPRIMA STAMPA · A4</span><span>Costi interni nascosti</span></div>
+        <article class="quote-paper" id="quote-preview">
+          <div class="paper-topline"></div>
+          <div class="paper-head">
+            <div class="paper-brand">
+              <div class="paper-mark" aria-hidden="true">✦</div>
+              <div><h2 id="p-business-name">Inventía</h2><p id="p-business-tagline">L'arte di creare emozioni</p></div>
+            </div>
+            <div class="paper-contact" id="p-business-contact"></div>
+          </div>
+
+          <div class="paper-hero">
+            <div>
+              <p class="paper-eyebrow">PROPOSTA PERSONALIZZATA</p>
+              <h1>Preventivo</h1>
+              <p class="paper-intro">Un progetto pensato apposta per te.</p>
+            </div>
+            <div class="paper-meta">
+              <div><span>Numero</span><strong id="p-number">—</strong></div>
+              <div><span>Data</span><strong id="p-date">—</strong></div>
+              <div><span>Valido fino al</span><strong id="p-expiry">—</strong></div>
+            </div>
+          </div>
+
+          <div class="paper-details">
+            <div><span class="paper-label">PREPARATO PER</span><strong id="p-client-name">Cliente da inserire</strong><p id="p-client-contact"></p></div>
+            <div><span class="paper-label">CONSEGNA</span><strong id="p-delivery-method">Da definire</strong><p id="p-delivery-date"></p></div>
+          </div>
+
+          <div class="paper-table-wrap">
+            <table class="paper-table">
+              <thead><tr><th>ARTICOLO / DETTAGLIO</th><th class="numeric">QTÀ</th><th class="numeric">PREZZO UNIT.</th><th class="numeric">IMPORTO</th></tr></thead>
+              <tbody id="p-lines"></tbody>
+            </table>
+            <p id="empty-lines" class="empty-lines">Aggiungi un articolo per comporre il preventivo.</p>
+          </div>
+
+          <div class="paper-bottom">
+            <div class="paper-notes">
+              <div id="p-notes-wrap" class="paper-note-block" hidden><span class="paper-label">NOTE E PERSONALIZZAZIONI</span><p id="p-notes"></p></div>
+              <div id="p-payment-wrap" class="paper-note-block" hidden><span class="paper-label">PAGAMENTO</span><p id="p-payment"></p></div>
+              <div id="p-terms-wrap" class="paper-note-block" hidden><span class="paper-label">CONDIZIONI</span><p id="p-terms"></p></div>
+            </div>
+            <div class="paper-totals">
+              <div><span>Subtotale</span><strong id="p-subtotal">0,00 €</strong></div>
+              <div id="p-discount-wrap" hidden><span>Sconto</span><strong id="p-discount"></strong></div>
+              <div id="p-shipping-wrap" hidden><span>Consegna</span><strong id="p-shipping"></strong></div>
+              <div id="p-other-wrap" hidden><span>Altri addebiti</span><strong id="p-other"></strong></div>
+              <div id="p-tax-wrap" hidden><span>Imposte / IVA</span><strong id="p-tax"></strong></div>
+              <div class="grand-total"><span>TOTALE PREVENTIVO</span><strong id="p-total">0,00 €</strong></div>
+              <div id="p-deposit-wrap" hidden><span>Acconto richiesto</span><strong id="p-deposit"></strong></div>
+              <div id="p-balance-wrap" hidden><span>Saldo dopo acconto</span><strong id="p-balance"></strong></div>
+            </div>
+          </div>
+          <footer class="paper-footer">
+            <span>Inventía · L'arte di creare emozioni</span>
+            <span>Preventivo non fiscale · Nessun ordine registrato automaticamente</span>
+          </footer>
+        </article>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="./js/preventivi.js"></script>
+</body>
+</html>

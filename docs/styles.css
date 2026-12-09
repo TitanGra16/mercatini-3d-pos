@@ -1920,8 +1920,8 @@ a:focus-visible {
   max-width: 600px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .nav-item {
@@ -2501,4 +2501,10 @@ body.has-floating-cart .toast {
   color:#83601a;
   font-weight:650;
   margin-top:5px;
+}
+
+/* Five compact navigation options: Cassa, Storico, Etichette, Preventivi, Impostazioni. */
+@media (max-width: 430px) {
+  .bottom-nav .nav-item { font-size: .64rem; letter-spacing: -.02em; }
+  .bottom-nav .nav-item span { max-width: 100%; }
 }
