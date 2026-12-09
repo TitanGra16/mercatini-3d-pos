@@ -1,5 +1,28 @@
 # Inventía — Magazzino semplice (versione di prova)
 
+## Aggiornamento del 9 dicembre 2026 — Catalogo e Magazzino sincronizzati
+
+Il Google Sheets originale è stato corretto dopo una copia di sicurezza. Adesso **64 codici Catalogo su 64** sono presenti nel Magazzino, senza duplicati. Sono stati inseriti 10 codici in `Magazzino!A48:A57`, fissati i codici `A74:A85`, rimossi i collegamenti dinamici in `A86:A115` e uniformate le formule B ed E (vendite dalla riga **75 in poi**) e F6.
+
+**La sincronizzazione automatica non è attiva finché i file Apps Script non vengono installati nel progetto associato al foglio e il Magazzino non viene attivato.** Il branch GitHub da solo non modifica la webapp pubblicata.
+
+### Installazione della sincronizzazione (provare prima su una copia AGGIORNATA)
+
+1. Crea una **nuova copia del foglio originale già corretto**: il backup del 9 dicembre è volutamente precedente alla riparazione e non è il foglio corretto su cui fare la prova.
+2. Nella nuova copia apri **Estensioni → Apps Script** e controlla che non esistano altre funzioni globali `onEdit(e)` o `onOpen(e)`. Se ci sono, integra i trigger invece di duplicarli.
+3. Incolla **entrambi** i file di questo branch nello stesso progetto: `Magazzino.gs` e `SincronizzaCatalogo.gs`. `SincronizzaCatalogo.gs` non deve essere installato da solo.
+4. Esegui `inventiaTestLogicaMagazzino`, poi `inventiaConfiguraMagazzino`, poi `inventiaSincronizzaCatalogo`. Verifica che il conteggio sia 64 e non ci siano duplicati.
+5. Sempre **solo sulla copia di prova**, aggiungi un prodotto fittizio `ART-066` nella prima riga libera del Catalogo e compilane il nome. Controlla che il Magazzino lo aggiunga **una sola volta**, senza modificare le altre quantità. Ripeti il comando di sincronizzazione: deve aggiungere 0 articoli. Puoi poi eliminare la copia di prova, non cancellare prodotti dal foglio reale.
+6. Se tutto funziona, installa gli stessi due file nel progetto Apps Script collegato al **foglio originale corretto** e avvia `inventiaConfiguraMagazzino` e `inventiaSincronizzaCatalogo` lì. Non installare il vecchio backend POS non compatibile.
+
+**Come funziona:** compilando manualmente codice e nome in Catalogo A/B, lo script associa il nuovo codice a una riga davvero libera del Magazzino. Non sposta righe, non tocca C/D/G/I/J e non usa la posizione della riga del Catalogo per associare le giacenze. La colonna `Mercatino` decide se mostrare il prodotto nella Cassa, non se tenerlo a Magazzino. Le modifiche via API non attivano `onEdit`: usa il comando del menu in quel caso.
+
+**Soglie legacy:** nel Magazzino le celle `G58:G68` contengono vecchie soglie minime senza articolo. Sono state preservate, ma lo script le evita quando sceglie una nuova riga. Verificale prima di riutilizzare quelle righe.
+
+**Limiti:** il Magazzino gestito dallo script arriva alla riga 115, mentre il Catalogo ha un totale alla riga 100. Prima di superare questi limiti occorre estendere la struttura in modo coordinato. Il backend POS del repository resta da adeguare/testare separatamente: non usarlo per vendite reali finché non è compatibile.
+
+---
+
 **Obiettivo:** aggiungere pezzi appena stampati digitando soltanto la quantità nuova, senza sommare manualmente e senza duplicare le vendite.
 
 > **Stato:** questa funzione è pronta da esaminare, ma NON è stata installata sul tuo Google Sheet. Il codice POS esistente in `Code.gs` NON è ancora compatibile con le schede separate `Catalogo` e `Magazzino`. Non pubblicare né usare quel vecchio backend per registrare vendite reali.
@@ -23,7 +46,7 @@ Esempio: conti **3** pezzi in C; produci **2** e scrivi 2 in D → disponibili 5
 
 1. Dal foglio originale apri **File → Crea una copia**. Usa la copia per i test.
 2. Sulla **copia** apri **Estensioni → Apps Script**. Verifica di essere nello script **associato a quel foglio**, non in un progetto separato.
-3. Dall'editor seleziona **+ → Script** e chiamalo `Magazzino`. Incolla **integralmente** il contenuto di [Magazzino.gs](./Magazzino.gs) e salva.
+3. Dall'editor seleziona **+ → Script** e crea due file: `Magazzino` e `SincronizzaCatalogo`. Incolla **integralmente** i rispettivi contenuti [Magazzino.gs](./Magazzino.gs) e [SincronizzaCatalogo.gs](./SincronizzaCatalogo.gs), poi salva.
 4. Assicurati che nel progetto non ci siano già altre funzioni globali `onEdit(e)` o `onOpen(e)`. Nel `Code.gs` presente nel repository non ci sono, ma il codice effettivo installato su Google potrebbe essere diverso. Se già presenti, **non installare senza integrarli**.
 5. Seleziona la funzione `inventiaTestLogicaMagazzino` e premi **Esegui**. Concedi le autorizzazioni richieste. Questo test non scrive celle.
 6. Seleziona la funzione `inventiaConfiguraMagazzino` e premi **Esegui**. Fa i controlli preliminari, aggiorna solo intestazioni e formule del Magazzino, prepara le colonne tecniche nascoste I:J e il campo di input D. In caso di colonne tecniche già occupate o modifiche pendenti in D, si interrompe senza sovrascriverle.
