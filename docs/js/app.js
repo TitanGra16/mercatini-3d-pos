@@ -1745,6 +1745,7 @@ async function startTeamQrScan() {
 }
 
 async function handleUndoRemoteSale(sale) {
+  if (uiState.undoInFlightTxId) return; // Il doppio tocco non invia due annullamenti.
   if (uiState.demoMode) {
     const state = store.getCatalogState();
     const products = structuredClone(state.products);
@@ -1778,21 +1779,41 @@ async function handleUndoRemoteSale(sale) {
   if (!window.confirm(`Annullare la vendita ${sale.code} (${sale.name || ''}, riga ${sale.row})?\nID: ${sale.txId}`)) {
     return;
   }
+  uiState.undoInFlightTxId = sale.txId;
+  renderHistory(); // Feedback immediato e pulsanti disabilitati.
   try {
-    const res = await api.undoSale(settings.apiUrl, settings.pin, {
+    const res = await api.undoSaleFast(settings.apiUrl, settings.pin, {
       row: sale.row,
       code: sale.code,
       txId: sale.txId
     });
-    store.saveCatalogState({
-      products: res.products,
-      recentSales: res.recentSales
-    });
+    if (Array.isArray(res.products) && Array.isArray(res.recentSales)) {
+      // Compatibilità con il backend v16: risposta completa.
+      store.saveCatalogState({
+        products: res.products,
+        recentSales: res.recentSales
+      });
+    } else {
+      // Nuovo backend rapido: lo Storico viene aggiornato appena il server
+      // conferma, senza attendere una seconda rilettura di tutte le righe.
+      const state = store.getCatalogState();
+      store.saveCatalogState({
+        recentSales: state.recentSales.filter(item =>
+          !(Number(item.row) === Number(sale.row) && item.txId === sale.txId))
+      });
+    }
     renderCatalog();
     renderHistory();
-    showToast(`Vendita ${sale.code} annullata (riga ${sale.row} liberata).`, 'success');
+    showToast(`Vendita ${sale.code} annullata. Scorte in aggiornamento.`, 'success');
+    if (!Array.isArray(res.products) || !Array.isArray(res.recentSales)) {
+      // Le scorte vengono poi riallineate dal foglio, senza bloccare l'utente.
+      void refreshBootstrap({ showFeedback: false });
+    }
   } catch (err) {
     showToast(`Impossibile annullare: ${err.message}`, 'error');
+  } finally {
+    uiState.undoInFlightTxId = null;
+    renderHistory();
   }
 }
 
@@ -1872,7 +1893,8 @@ function renderHistory() {
           (uiState.demoMode || (Number(sale.row) >= 75 && sale.txId)) ? el('button', {
             type: 'button',
             className: 'undo-btn',
-            text: 'Annulla',
+            disabled: Boolean(uiState.undoInFlightTxId),
+            text: uiState.undoInFlightTxId === sale.txId ? 'Annullamento…' : 'Annulla',
             onClick: () => handleUndoRemoteSale(sale)
           }) : el('span', {
             className: 'sale-log-meta',
