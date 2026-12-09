@@ -87,3 +87,13 @@ Le code appartengono a **ciascun telefono**: per chiudere il mercatino controlla
 ### Nuovo deployment obbligatorio per la v16
 
 La modifica richiede il backend `Code.gs` con `paidSaleReconciliationVersion:1`. Prima di rendere pubblica la nuova PWA, copia il [Code.gs aggiornato](apps-script/Code.gs) nel progetto Apps Script collegato al foglio e rilascia **una nuova versione del deployment esistente**, senza modificare `Magazzino.gs`, URL e PIN. Il `ping` deve mostrare `paidSaleReconciliationVersion:1`; poi puoi unire la PR #6 in `Main`. Fino ad allora i dispositivi usano la versione precedente.
+
+
+## Cassa unificata — aggiunta rapida e annullamento (v18)
+
+- **Tocca un articolo** nel Catalogo o **leggi il suo QR**: aggiunge subito **1 pezzo allo scontrino**, anche se compri un solo articolo. Ripeti il tocco o la scansione per aggiungerne un altro. Non ci sono più modalità separate di selezione e vendita singola.
+- Apri **Scontrino in corso** per correggere quantità e prezzo unitario, scegliere eventuali sconti e note, e premere **Continua al pagamento**. I prezzi mancanti vanno inseriti nello scontrino: non vengono inventati.
+- Da **Storico → Annulla**, la Cassa chiede conferma e verifica **ID + codice + riga** prima di liberare la vendita. Il pulsante è disabilitato durante l'operazione per evitare tocchi doppi.
+- Il backend v18 espone l'azione protetta `undoSaleChecked`: un **solo POST** che risponde con l'ID confermato, senza attendere la rilettura di catalogo e storico. La Cassa aggiorna poi le scorte in modo asincrono.
+- Per sfruttare la velocità nuova occorre aggiornare **solo `Code.gs`** nel progetto Apps Script reale e rilasciare una **nuova versione del deployment esistente**, lasciando URL, PIN, `Magazzino.gs`, dati e formule invariati. Il ping deve contenere `fastUndoVersion:1`.
+- Se il backend non è ancora aggiornato, la Cassa continua a usare l'annullamento v16 con ping di sicurezza, senza cancellazioni meno controllate. L'app può quindi essere aggiornata anche prima del backend.
