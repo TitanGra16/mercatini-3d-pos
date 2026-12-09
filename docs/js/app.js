@@ -1063,6 +1063,15 @@ function openCheckoutDialog(mode) {
  * ============================================================================ */
 
 function enableDemoMode({ showFeedback = true } = {}) {
+  // Mai azzerare coda o carrello reali entrando in Demo.
+  const cfg = store.getSettings();
+  const linkedToRealSheet = isValidAppsScriptUrl(cfg.apiUrl) && Boolean(cfg.pin);
+  const hasOpenRealWork = store.getPendingQueue().length > 0 ||
+    store.getCart().items.length > 0;
+  if (!uiState.demoMode && linkedToRealSheet && hasOpenRealWork) {
+    showToast('Prima di entrare in Demo, sincronizza la coda e completa o svuota lo scontrino reale.', 'error');
+    return false;
+  }
   uiState.demoMode = true;
   try {
     localStorage.setItem(DEMO_FLAG_KEY, '1');
@@ -1086,6 +1095,7 @@ function enableDemoMode({ showFeedback = true } = {}) {
   if (showFeedback) {
     showToast('Modalità Demo attiva! Prova "Simula QR" o tocca un articolo.', 'success');
   }
+  return true;
 }
 
 function exitDemoMode() {
@@ -2184,7 +2194,10 @@ function init() {
     savedDemo = localStorage.getItem(DEMO_FLAG_KEY) === '1';
   } catch (_) {}
 
-  if (params.get('demo') === '1' || (savedDemo && !hasRealConfig)) {
+  const wantsDemo = params.get('demo') === '1' || (savedDemo && !hasRealConfig);
+  const realPendingWork = hasRealConfig &&
+    (store.getPendingQueue().length > 0 || store.getCart().items.length > 0);
+  if (wantsDemo && !realPendingWork) {
     const existing = store.getCatalogState();
     if (existing.products.length === 0 || params.get('demo') === '1') {
       enableDemoMode({ showFeedback: false });
@@ -2198,6 +2211,9 @@ function init() {
     return;
   }
 
+  if (wantsDemo && realPendingWork) {
+    showToast('Modalità Demo non avviata: conserva e sincronizza prima le vendite reali.', 'error');
+  }
   renderPendingBadges();
   renderHeaderAndMarkets();
   renderCatalog();
