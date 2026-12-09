@@ -74,6 +74,7 @@ function doGet(e) {
         action: 'ping',
         schema: CONFIG.API_SCHEMA,
         txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
+        fastUndoVersion: isTxLedgerReady_(ss) ? 1 : 0,
         paidSaleReconciliationVersion: 1,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
