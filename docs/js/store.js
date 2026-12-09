@@ -339,7 +339,7 @@ export function createStore(storageBackend) {
     }
 
     const discount = Math.max(0, Math.min(10000, Math.round((Number(saleInput.discount) || 0) * 100) / 100));
-    const unitPrice = normalizeUnitPrice(saleInput.unitPrice);
+    const unitPrice = normalizeUnitPrice(saleInput.unitPrice === undefined ? existing.price : saleInput.unitPrice);
     if (unitPrice === null) throw new Error('Inserisci il prezzo per questa vendita.');
     if (discount > Math.round(unitPrice * qty * 100)/100) {
       throw new Error('Lo sconto supera il totale dell’articolo.');
@@ -423,7 +423,9 @@ export function createStore(storageBackend) {
     const qty = Math.max(1, Math.min(999, Math.round(Number(itemInput.qty) || 1)));
     const discount = Math.max(0, Math.min(10000, Math.round((Number(itemInput.discount) || 0) * 100) / 100));
     const note = String(itemInput.note || '').trim().slice(0, 250);
-    const unitPrice = normalizeUnitPrice(itemInput.unitPrice);
+    const unitPrice = normalizeUnitPrice(itemInput.unitPrice === undefined
+      ? (getCatalogState().products.find((p) => p.code === code)?.price ?? null)
+      : itemInput.unitPrice);
 
     // Verifica giacenza residua (già al netto di coda offline E articoli già nel carrello)
     const existing = findProductByCode(code);
