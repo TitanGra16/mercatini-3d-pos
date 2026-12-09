@@ -971,16 +971,22 @@ function renderCartCard() {
     ? formatEur(summary.grandTotal)
     : 'Prezzi da completare';
 
+  const hasUnverifiedStock = cart.items.some((item) => {
+    const product = store.findProductByCode(item.code);
+    return !product || product.remaining === null || product.remaining === undefined;
+  });
   const canCheckout = !uiState.isRecording &&
     summary.grandTotal !== null && !summary.hasUnknownPrice &&
-    summary.itemsCount > 0;
+    !hasUnverifiedStock && summary.itemsCount > 0;
   const checkoutButton = $('btn-cart-checkout');
   if (checkoutButton) checkoutButton.disabled = !canCheckout;
   const readyHint = $('cart-ready-hint');
   if (readyHint) {
-    readyHint.textContent = canCheckout
-      ? 'Controlla i prodotti, poi scegli il metodo di pagamento.'
-      : 'Inserisci i prezzi mancanti oppure correggi lo sconto prima di continuare.';
+    readyHint.textContent = hasUnverifiedStock
+      ? 'Un articolo non ha una scorta verificata nel Magazzino: aggiorna il catalogo.'
+      : canCheckout
+        ? 'Controlla i prodotti, poi scegli il metodo di pagamento.'
+        : 'Inserisci i prezzi mancanti oppure correggi lo sconto prima di continuare.';
   }
   renderCashChange(summary.grandTotal);
   renderScanModeUi();
@@ -1011,7 +1017,11 @@ function openCheckoutDialog(mode) {
   if (validMode === 'cart') {
     const cart = store.getCart();
     const summary = computeCartTotals(cart);
-    if (!cart.items.length || summary.grandTotal === null || summary.hasUnknownPrice) {
+    const missingStock = cart.items.some((item) => {
+      const prod = store.findProductByCode(item.code);
+      return !prod || prod.remaining === null || prod.remaining === undefined;
+    });
+    if (!cart.items.length || missingStock || summary.grandTotal === null || summary.hasUnknownPrice) {
       showToast('Completa tutti i prezzi e controlla lo sconto.', 'error');
       renderCartCard();
       return;
