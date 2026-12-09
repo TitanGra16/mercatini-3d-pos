@@ -30,6 +30,19 @@ var INVENTIA_STORICO_CFG = Object.freeze({
   openHandler: 'inventiaRevisioneVenditeOnOpen'
 });
 
+/** Test preliminare, senza nessuna scrittura sul foglio. */
+function inventiaTestRevisioneVenditeStoriche() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  inventiaStoricoVerificaStruttura_(ss);
+  var codes = inventiaStoricoCatalogo_(ss);
+  var count = Object.keys(codes).length;
+  if (!count) throw new Error('Nessun prodotto nel Catalogo.');
+  var msg = 'Struttura valida; articoli trovati: ' + count +
+    '. Nessuna vendita modificata. Ora puoi attivare la revisione sulla COPIA di prova.';
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (ignore) {}
+}
+
 function inventiaAttivaRevisioneVenditeStoriche() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   inventiaStoricoVerificaStruttura_(ss);
@@ -79,6 +92,10 @@ function inventiaCompletaVenditaStoricaSelezionata() {
   var sheet = inventiaStoricoVerificaStruttura_(ss);
   if (!inventiaStoricoAbilitato_(ss)) {
     SpreadsheetApp.getUi().alert('Attiva prima la revisione storica dal menu dell’editor.');
+    return;
+  }
+  if (ss.getActiveSheet().getName() !== INVENTIA_STORICO_CFG.sheet) {
+    SpreadsheetApp.getUi().alert('Apri prima la scheda Registro Vendite.');
     return;
   }
   var range = sheet.getActiveRange();
