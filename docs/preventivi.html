@@ -38,7 +38,26 @@
         <label class="button button-outline file-upload" for="import-quote">Carica bozza</label>
         <input id="import-quote" type="file" accept=".json,application/json" hidden>
         <button id="print-quote" type="button" class="button button-primary">Stampa / PDF</button>
+        <button id="open-receipt-link" type="button" class="button button-outline">Ricevuta da preventivo</button>
       </div>
+    </section>
+    <section id="quote-receipt-panel" class="quote-receipt-panel no-print" hidden aria-label="Collega preventivo a ricevuta già incassata">
+      <div class="quote-receipt-head">
+        <h2>Da preventivo a ricevuta</h2>
+        <button id="close-receipt-link" type="button" class="button button-outline button-small">Chiudi</button>
+      </div>
+      <p>Collega questo preventivo a un <strong>pagamento già incassato nella Cassa su questo dispositivo</strong>.
+      Gli articoli, il pacchetto regalo, le personalizzazioni e i prezzi verranno riportati sulla ricevuta.
+      Il sistema verifica che il pagamento corrisponda al totale o all'acconto indicato nel preventivo.</p>
+      <label class="field">Vendita incassata corrispondente
+        <select id="matching-receipt" aria-label="Scegli incasso già registrato"></select>
+      </label>
+      <div class="quote-receipt-actions">
+        <button id="attach-receipt" type="button" class="button button-primary">Collega e prepara ricevuta</button>
+        <a id="open-attached-receipt" class="button button-outline" target="_blank" rel="noopener" hidden>Apri ricevuta collegata</a>
+      </div>
+      <p id="quote-receipt-help" class="field-help"></p>
+      <p class="quote-receipt-caution">Questa operazione non registra una vendita né modifica le scorte. Se non trovi un incasso, registralo prima nella Cassa. Solo i dati utili al cliente (nome, descrizioni e prezzi) vengono aggiunti alla ricevuta; <strong>non</strong> vengono copiati costi interni, telefono o email.</p>
     </section>
     <p class="privacy-note no-print">I dati del cliente restano sul dispositivo mentre compili: questa pagina non li invia a GitHub o a Google Sheets. La bozza viene salvata solo se premi «Salva bozza» e va custodita perché contiene contatti personali.</p>
     <div id="status-message" class="status-message no-print" role="status" aria-live="polite"></div>
