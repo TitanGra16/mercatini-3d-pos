@@ -56,26 +56,22 @@
             <option value="Altro">Altro</option>
           </select>
         </label>
-        <label class="field">Somma effettivamente incassata (€)
-          <input id="quote-receipt-paid" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="Totale o acconto effettivamente incassato">
-        </label>
+        <div class="field quote-payment-summary" role="status">
+          <span>Importo da incassare per intero</span><strong id="quote-receipt-order-total">—</strong>
+        </div>
         <label class="field">Contanti ricevuti (€) · facoltativo
           <input id="quote-receipt-cash" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Per calcolare il resto">
         </label>
-        <div class="field quote-payment-summary" role="status">
-          <span>Totale da preventivo</span><strong id="quote-receipt-order-total">—</strong>
-          <span>Acconti precedenti su questo dispositivo</span><strong id="quote-receipt-previous">—</strong>
-          <span>Resterà da saldare</span><strong id="quote-receipt-balance">—</strong>
-        </div>
+
         <label class="field full quote-receipt-confirm">
-          <span><input id="quote-receipt-confirmed" type="checkbox"> Confermo di aver realmente ricevuto l'importo indicato e di aver verificato il preventivo.</span>
+          <span><input id="quote-receipt-confirmed" type="checkbox"> Confermo di aver ricevuto il pagamento completo del preventivo e verificato tutti i prezzi.</span>
         </label>
       </div>
       <div class="toolbar quote-receipt-buttons">
         <button id="close-quote-receipt" type="button" class="button button-outline">Annulla</button>
         <button id="create-quote-receipt" type="button" class="button button-primary">Crea ricevuta non fiscale</button>
       </div>
-      <p class="field-help">Il nome cliente sarà presente nella ricevuta e salvato localmente sul dispositivo; telefono, email, indirizzo e costi interni non vengono copiati. Per evitare duplicati, un preventivo già usato per una ricevuta deve essere verificato prima di emetterne un'altra.</p>
+      <p class="field-help">Il nome cliente sarà presente nella ricevuta e salvato localmente sul dispositivo; telefono, email, indirizzo e costi interni non vengono copiati. Una ricevuta già creata per lo stesso numero di preventivo può essere ristampata, ma non viene duplicata su questo dispositivo.</p>
     </section>
 
 
