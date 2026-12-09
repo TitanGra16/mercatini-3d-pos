@@ -29,6 +29,28 @@ export function createScanDebouncer({ cooldownMs = 1600, nowFn = () => Date.now(
   };
 }
 
+let scannerLibraryPromise = null;
+
+async function loadScannerLibrary() {
+  if (typeof window.Html5Qrcode === 'function') return;
+  if (!scannerLibraryPromise) {
+    scannerLibraryPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = './vendor/html5-qrcode.min.js';
+      script.async = true;
+      script.onload = () => typeof window.Html5Qrcode === 'function'
+        ? resolve()
+        : reject(new Error('Lettore QR non disponibile'));
+      script.onerror = () => reject(new Error('Impossibile caricare il lettore QR'));
+      document.head.appendChild(script);
+    }).catch((err) => {
+      scannerLibraryPromise = null;
+      throw err;
+    });
+  }
+  return scannerLibraryPromise;
+}
+
 export async function mountScanner() {
   if (typeof document === 'undefined') return null;
 
@@ -48,6 +70,7 @@ export async function mountScanner() {
 
   let html5Qr = null;
   let isRunning = false;
+  let isStarting = false;
   let torchOn = false;
   let lastPairTime = 0;
   const debouncer = createScanDebouncer({ cooldownMs: 1600 });
@@ -95,16 +118,17 @@ export async function mountScanner() {
   }
 
   async function start() {
-    if (isRunning) return;
-    if (typeof window.Html5Qrcode !== 'function') {
-      updateUi(false, 'Libreria scanner non caricata. Ricarica la pagina.');
-      return;
-    }
-
-    updateUi(true, 'Avvio fotocamera posteriore...');
-    debouncer.reset();
+    if (isRunning || isStarting) return;
+    isStarting = true;
+    btnToggle.disabled = true;
+    statusText.textContent = 'Caricamento lettore QR…';
 
     try {
+      // La libreria pesante si carica solo quando serve lo scanner,
+      // non durante il caricamento iniziale della Cassa.
+      await loadScannerLibrary();
+      updateUi(true, 'Avvio fotocamera posteriore...');
+      debouncer.reset();
       if (!html5Qr) {
         html5Qr = new window.Html5Qrcode('qr-reader', { verbose: false });
       }
@@ -150,6 +174,9 @@ export async function mountScanner() {
         false,
         `Fotocamera non disponibile (${err && err.message ? err.message : 'permesso negato'}). Usa la ricerca manuale.`
       );
+    } finally {
+      isStarting = false;
+      btnToggle.disabled = false;
     }
   }
 
@@ -168,6 +195,7 @@ export async function mountScanner() {
   }
 
   async function toggle() {
+    if (isStarting) return;
     if (isRunning) await stop();
     else await start();
   }
