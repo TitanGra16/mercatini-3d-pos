@@ -1457,3 +1457,53 @@ function allineaCatalogoMercatini() {
   return res;
 }
 
+
+/**
+ * MIGRAZIONE ESPLICITA SOLO DA EDITOR, su una COPIA del foglio dopo verifica.
+ * Congela i valori attuali dello storico (D/E/G/J) senza cambiare
+ * le somme: futuri prezzi del Catalogo non riscrivono le vendite passate.
+ * NON è mai chiamata automaticamente dal POS o dal bootstrap.
+ */
+function inventiaCongelaStoricoVendite() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
+  const props = PropertiesService.getDocumentProperties();
+  if (!props) throw new Error('Esegui dal progetto Apps Script collegato al foglio.');
+  const marker = 'INVENTIA_STORICO_FROZEN_V2';
+  if (props.getProperty(marker)) {
+    ui.alert('Storico già congelato. Nessuna modifica effettuata.');
+    return;
+  }
+  const first = CONFIG.VENDITE_START_ROW, last = CONFIG.VENDITE_WRITE_START_ROW - 1;
+  const n = last-first+1;
+  const data = sheet.getRange(first,3,n,8).getValues();
+  let filled = 0;
+  data.forEach((v,i)=>{
+    const code = String(v[0] || '').trim();
+    if (!code) return;
+    if (typeof v[4] !== 'number' || !isFinite(v[4]) ||
+        typeof v[7] !== 'number' || !isFinite(v[7])) {
+      throw new Error('Riga storica '+(first+i)+': prezzo/costo non numerico. Verifica prima di congelare.');
+    }
+    filled++;
+  });
+  const result = ui.alert('Conferma congelamento storico',
+    'Saranno fissati i valori ATTUALI di nome, categoria, prezzo e costo per '+
+    filled+' righe già registrate (righe '+first+'-'+last+'). Prima controlla il totale delle vendite e crea un backup. Continuare?',
+    ui.ButtonSet.YES_NO);
+  if (result !== ui.Button.YES) return;
+  const lock=LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (props.getProperty(marker)) return;
+    // Rilegge sotto lock, perché altri utenti potrebbero aver modificato il foglio.
+    const rows = sheet.getRange(first,3,n,8).getValues();
+    sheet.getRange(first,4,n,2).setValues(rows.map(v=>[v[1],v[2]]));
+    sheet.getRange(first,7,n,1).setValues(rows.map(v=>[v[4]]));
+    sheet.getRange(first,10,n,1).setValues(rows.map(v=>[v[7]]));
+    SpreadsheetApp.flush();
+    props.setProperty(marker,JSON.stringify({sheetId:sheet.getSheetId(),at:new Date().toISOString(),count:filled}));
+    ui.alert('Storico congelato. Controlla che incassi e costi coincidano con il backup.');
+  } finally { lock.releaseLock(); }
+}
