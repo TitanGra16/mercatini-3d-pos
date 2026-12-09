@@ -77,6 +77,12 @@
       </div>
     </div>
 
+    <button id="offline-queue-banner" type="button" class="offline-queue-banner hidden" aria-live="polite">
+      <span class="offline-queue-dot" aria-hidden="true"></span>
+      <span id="offline-queue-banner-text">Vendite incassate da sincronizzare</span>
+      <span class="offline-queue-open">Apri coda</span>
+    </button>
+
     <!-- VISTA 1: CASSA -->
     <section id="view-pos" class="view-stack" aria-label="Cassa rapida">
       <!-- Sessione Mercatino + Scanner QR unificati -->
@@ -336,7 +342,22 @@
           </div>
           <button id="btn-sync-now" type="button" class="btn btn-primary btn-sm">Sincronizza</button>
         </div>
+        <div id="pending-money-summary" class="pending-money-summary" role="status" aria-live="polite">
+          <strong id="pending-money-amount">0,00 €</strong>
+          <span id="pending-money-detail">Nessun incasso da sincronizzare su questo dispositivo.</span>
+        </div>
+        <p id="pending-reconciliation-message" class="pending-reconciliation-message">Una vendita incassata resta qui fino alla conferma di Google Sheets. Non cancellare i dati dell'app.</p>
+        <div class="pending-actions">
+          <button id="btn-export-pending" type="button" class="btn btn-secondary btn-sm">Esporta copia di sicurezza</button>
+        </div>
         <div id="pending-list" class="sale-log-list"></div>
+        <details class="pending-recovery">
+          <summary>Recupero di emergenza</summary>
+          <p>Se il browser ha perso la coda locale, puoi recuperare una copia da questo dispositivo. Il ripristino non crea nuove vendite: gli ID già confermati vengono riconosciuti dal server.</p>
+          <button id="btn-recover-pending" type="button" class="btn btn-secondary btn-sm">Cerca copia salvata sul dispositivo</button>
+          <button id="btn-import-pending" type="button" class="btn btn-secondary btn-sm">Importa file di backup JSON</button>
+          <input id="pending-import-file" class="hidden" type="file" accept=".json,application/json" aria-label="Carica backup della coda offline">
+        </details>
       </div>
 
       <div class="card">

@@ -250,7 +250,12 @@ export function createStore(storageBackend) {
   }
 
   function writeJson(key, value) {
-    storage.setItem(key, JSON.stringify(value));
+    const encoded = JSON.stringify(value);
+    storage.setItem(key, encoded);
+    // Non confermare mai un incasso se il browser non ha conservato i dati.
+    if (key === STORAGE_KEYS.QUEUE && storage.getItem(key) !== encoded) {
+      throw new Error('Salvataggio delle vendite non verificato: non chiudere la cassa o cancellare i dati dell’app.');
+    }
   }
 
   function getSettings() {
@@ -303,12 +308,63 @@ export function createStore(storageBackend) {
 
   function getPendingQueue() {
     const raw = readJson(STORAGE_KEYS.QUEUE, []);
-    return Array.isArray(raw) ? raw : [];
+    // Le vendite già in coda prima di v16 erano state incassate: non lasciarle
+    // rifiutare per una giacenza ormai diversa quando tornano online.
+    return Array.isArray(raw) ? raw.map(item=>({
+      ...item,paidLocally: item.paidLocally !== false
+    })) : [];
   }
 
   function savePendingQueue(queue) {
+    if (!Array.isArray(queue)) throw new Error('Coda vendite non valida.');
     writeJson(STORAGE_KEYS.QUEUE, queue);
     return queue;
+  }
+
+  function getPendingSummary() {
+    const queue = getPendingQueue();
+    let totalCents = 0, pieces = 0, errors = 0;
+    for (const item of queue) {
+      const amount = computeSaleTotal(item.unitPrice,item.qty,item.discount);
+      if (amount !== null) totalCents += Math.round(amount*100);
+      pieces += Math.max(0,Number(item.qty)||0);
+      if (item.syncError) errors++;
+    }
+    return {sales:queue.length,pieces,total:totalCents/100,errors};
+  }
+
+  function markPendingSyncErrors(errors) {
+    const byId = new Map((Array.isArray(errors)?errors:[])
+      .filter(e=>e&&e.txId).map(e=>[String(e.txId),String(e.error||'Da verificare')]));
+    const queue = getPendingQueue().map(item=>({
+      ...item,syncError:byId.get(String(item.txId)) || item.syncError || ''
+    }));
+    return savePendingQueue(queue);
+  }
+
+  function restorePendingSnapshot(snapshot) {
+    const current = getPendingQueue();
+    if (!Array.isArray(snapshot)) throw new Error('Archivio di emergenza non valido.');
+    const ids = new Set(current.map(x=>String(x.txId)));
+    const added = [];
+    for (const item of snapshot) {
+      if (!item || typeof item !== 'object' ||
+          !/^[A-Za-z0-9_-]{1,64}$/.test(String(item.txId||'')) ||
+          !extractProductCode(item.code) || !Number.isInteger(Number(item.qty)) ||
+          Number(item.qty)<1 || Number(item.qty)>999 || normalizeUnitPrice(item.unitPrice)===null ||
+          !String(item.payment||'').trim() || !String(item.market||'').trim() ||
+          !Number.isFinite(Number(item.discount||0)) ||
+          Number(item.discount||0)<0 || Number(item.discount||0)>10000 ||
+          Number(item.discount||0)>Number(item.qty)*Number(item.unitPrice)) {
+        throw new Error('Archivio di emergenza danneggiato: nessuna vendita ripristinata.');
+      }
+      if (!ids.has(String(item.txId))) {
+        added.push({...item,paidLocally:true});
+        ids.add(String(item.txId));
+      }
+    }
+    if (added.length) savePendingQueue([...current,...added]);
+    return added.length;
   }
 
   function enqueueSale(saleInput) {
@@ -350,6 +406,7 @@ export function createStore(storageBackend) {
 
     const entry = {
       txId: saleInput.txId || generateTxId(),
+      paidLocally: true, // Cliente ha già pagato; sincronizzare anche con differenze di scorta.
       date: saleInput.date || todayIsoLocal(),
       market: String(saleInput.market || '').trim(),
       code,
@@ -627,6 +684,7 @@ export function createStore(storageBackend) {
       const combinedNote = formatOperatorNote(operatorName, rawCombined);
       return {
         txId: generateTxId(),
+        paidLocally: true,
         date,
         market,
         code: it.code,
@@ -713,6 +771,9 @@ export function createStore(storageBackend) {
     saveCatalogState,
     getPendingQueue,
     savePendingQueue,
+    getPendingSummary,
+    markPendingSyncErrors,
+    restorePendingSnapshot,
     enqueueSale,
     removePendingByTxIds,
     clearPendingQueue,

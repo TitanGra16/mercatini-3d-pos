@@ -109,7 +109,7 @@ describe('Inventía — Cassa semplice e scontrino affidabile',()=>{
   });
   it('nuova cache aggiorna anche la PWA installata',()=>{
     const sw=read('docs/sw.js');
-    assert.match(sw,/mercatini-3d-pos-v15-tx-ledger/);
+    assert.match(sw,/mercatini-3d-pos-v16-offline-safe/);
     const html=read('docs/index.html');
     assert.match(html,/id="btn-floating-cart"/);
     assert.match(html,/floating-cart-cta">Apri</);

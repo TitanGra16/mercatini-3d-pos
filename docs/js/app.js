@@ -14,6 +14,7 @@ import {
 import { createApiClient, isValidAppsScriptUrl } from './api.js';
 import { DEMO_DATASET } from './demo-data.js';
 import { buildQrSvg } from './labels.js';
+import { saveQueueBackup, readQueueBackup } from './offline-vault.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
 const DEMO_BACKUP_KEY = 'm3d_pos_demo_previous_state_v1';
@@ -45,7 +46,8 @@ const uiState = {
   scannerController: null,
   demoMode: false,
   demoScanIndex: 0,
-  checkoutMode: null
+  checkoutMode: null,
+  lastOfflineBackupOk: null
 };
 
 /* ============================================================================
@@ -193,13 +195,118 @@ function renderNetworkStatus() {
 }
 
 function renderPendingBadges() {
-  const count = store.getPendingQueue().length;
+  const summary = store.getPendingSummary();
+  const count = summary.sales;
   $('pending-count-header').textContent = String(count);
   $('btn-sync-header').classList.toggle('hidden', count === 0);
 
   const navBadge = $('nav-pending-badge');
   navBadge.textContent = String(count);
   navBadge.classList.toggle('hidden', count === 0);
+
+  const banner = $('offline-queue-banner');
+  if (banner) {
+    banner.classList.toggle('hidden', uiState.demoMode || count === 0);
+    banner.classList.toggle('has-errors', summary.errors > 0);
+    $('offline-queue-banner-text').textContent = summary.errors
+      ? `${summary.sales} righe da verificare · ${formatEur(summary.total)} ancora in coda`
+      : `${summary.sales} vendite · ${formatEur(summary.total)} da sincronizzare su questo telefono`;
+  }
+}
+
+async function saveOfflineRecoveryCopy() {
+  const result = await saveQueueBackup(store.getPendingQueue());
+  uiState.lastOfflineBackupOk = result;
+  return result;
+}
+
+function exportPendingSales() {
+  const queue = store.getPendingQueue();
+  if (!queue.length) {
+    showToast('Nessuna vendita offline da esportare.');
+    return;
+  }
+  // Nessuna credenziale, PIN o URL della webapp nel file di emergenza.
+  const content = JSON.stringify({
+    format:'inventia-pending-sales-v1',exportedAt:new Date().toISOString(),
+    summary:store.getPendingSummary(),sales:queue
+  },null,2);
+  const blob = new Blob([content],{type:'application/json;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const anchor=document.createElement('a');
+  anchor.href=url;
+  anchor.download='inventia-coda-offline-'+todayIsoLocal()+'.json';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  showToast('Copia delle vendite creata. Conservala in modo sicuro.', 'success');
+}
+
+async function importPendingSalesFile(file) {
+  if (!file) return;
+  if (uiState.demoMode) {
+    showToast('Esci dalla Demo prima di importare vendite reali.', 'error');
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    showToast('File troppo grande: verifica che sia un backup Inventía.', 'error');
+    return;
+  }
+  try {
+    const data=JSON.parse(await file.text());
+    if (!data || data.format!=='inventia-pending-sales-v1' ||
+        !Array.isArray(data.sales)) {
+      throw new Error('Il file non è un backup di vendite Inventía riconosciuto.');
+    }
+    const s=store.getSettings();
+    if (!isValidAppsScriptUrl(s.apiUrl) || !s.pin) {
+      throw new Error('Configura prima il collegamento al gestionale corretto.');
+    }
+    if (!window.confirm(
+      'Importare '+data.sales.length+' righe già incassate dal backup?\n'+
+      'Verifica che il telefono sia collegato al medesimo Google Sheet.\n'+
+      'Gli ID originali saranno conservati per evitare duplicati.'
+    )) return;
+    const count=store.restorePendingSnapshot(data.sales);
+    await saveOfflineRecoveryCopy();
+    renderPendingBadges();
+    renderCatalog();
+    renderHistory();
+    showToast(count
+      ? 'Importate '+count+' vendite in coda. Controlla e sincronizza.'
+      : 'Tutte le vendite erano già presenti nella coda.',
+      count ? 'success':'default');
+  }catch(error){
+    showToast('Importazione non riuscita: '+(error.message||String(error)),'error');
+  }
+}
+
+async function recoverPendingSales() {
+  if (uiState.demoMode) {
+    showToast('Esci dalla Demo per ripristinare vendite reali.', 'error');
+    return;
+  }
+  const snapshot=await readQueueBackup();
+  if (!snapshot || !Array.isArray(snapshot.items) || snapshot.items.length===0) {
+    showToast('Nessuna copia di emergenza trovata su questo telefono.', 'error');
+    return;
+  }
+  if (!window.confirm(
+    `La copia contiene ${snapshot.items.length} vendite del ${new Date(snapshot.savedAt).toLocaleString('it-IT')}.\n`+
+    'Ripristinare solo le vendite mancanti? Quelle già confermate saranno ignorate dal server grazie al loro ID.'
+  )) return;
+  try {
+    const n=store.restorePendingSnapshot(snapshot.items);
+    await saveOfflineRecoveryCopy();
+    renderPendingBadges();
+    renderCatalog();
+    renderHistory();
+    showToast(n ? `Ripristinate ${n} vendite: sincronizzale e verifica.`
+      : 'Tutte le vendite del backup erano già nella coda.');
+  } catch (error) {
+    showToast('Ripristino non riuscito: '+error.message,'error');
+  }
 }
 
 /* ============================================================================
@@ -1280,6 +1387,7 @@ function handleClearCart() {
 async function handleCheckoutCart(paymentMethod) {
   if (uiState.isRecording) return;
   if (!ensureMarketSelected()) return;
+  uiState.isRecording = true;
 
   const settings = store.getSettings();
   let entries;
@@ -1292,12 +1400,15 @@ async function handleCheckoutCart(paymentMethod) {
       cartNote: $('cart-note').value
     });
   } catch (err) {
+    uiState.isRecording = false;
     showToast(err.message || 'Impossibile chiudere il carrello.', 'error');
     triggerFeedback('error');
     renderCartCard();
     return;
   }
 
+  const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
+  uiState.isRecording = false;
   uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
   const totalPieces = entries.reduce((sum, e) => sum + (Number(e.qty) || 0), 0);
   uiState.cashGiven = '';
@@ -1326,7 +1437,10 @@ async function handleCheckoutCart(paymentMethod) {
 
   const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   if (!canSendNow) {
-    showToast(`Scontrino salvato offline (${totalPieces} pezzi · ${paymentMethod}).`, 'default');
+    showToast(backupOk
+      ? `Incasso salvato offline (${totalPieces} pezzi). Resta in coda finché non è sincronizzato.`
+      : 'Incasso nella coda locale, ma copia aggiuntiva non disponibile: esporta la coda da Storico.',
+      backupOk ? 'default':'error');
     return;
   }
 
@@ -1339,6 +1453,7 @@ async function handleCheckoutCart(paymentMethod) {
 async function handleRecordSale(paymentMethod) {
   if (uiState.isRecording || !uiState.selectedCode) return;
   if (!ensureMarketSelected()) return;
+  uiState.isRecording = true;
 
   const settings = store.getSettings();
   const product = store.findProductByCode(uiState.selectedCode);
@@ -1356,12 +1471,15 @@ async function handleRecordSale(paymentMethod) {
       note: $('sale-note').value
     });
   } catch (err) {
+    uiState.isRecording = false;
     showToast(err.message || 'Quantità non disponibile.', 'error');
     triggerFeedback('error');
     renderActiveSaleCard();
     return;
   }
 
+  const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
+  uiState.isRecording = false;
   uiState.rejectedQueueHold = false;
   // Chiude subito la scheda per la prossima scansione (UX 2 secondi!)
   uiState.selectedCode = null;
@@ -1388,7 +1506,10 @@ async function handleRecordSale(paymentMethod) {
 
   const canSendNow = navigator.onLine && isValidAppsScriptUrl(settings.apiUrl) && Boolean(settings.pin);
   if (!canSendNow) {
-    showToast(`Salvato offline (${entry.code} · ${paymentMethod}). Sincronizza quando torna rete.`, 'default');
+    showToast(backupOk
+      ? `Incasso ${entry.code} salvato offline: sincronizzalo quando torna la rete.`
+      : 'Incasso nella coda locale, ma copia aggiuntiva non disponibile: esporta la coda da Storico.',
+      backupOk ? 'default':'error');
     return;
   }
 
@@ -1438,6 +1559,8 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
+    if (rejectedErrors.length) store.markPendingSyncErrors(rejectedErrors);
+    const backupOk = await saveOfflineRecoveryCopy();
     store.saveCatalogState({
       products: res.products,
       recentSales: res.recentSales
@@ -1447,13 +1570,20 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     if (rejectedErrors.length > 0) {
       uiState.rejectedQueueHold = true;
       triggerFeedback('error');
-      showToast(`Vendita ancora in coda: ${rejectedErrors[0].error}. Controlla prima di ritentare.`, 'error');
+      showToast(`Incasso ancora in coda: ${rejectedErrors[0].error}. Non cancellare: verifica prima di ritentare.`, 'error');
     } else {
       uiState.rejectedQueueHold = false;
-      const msg = silentSuccessLabel && queue.length === expectedBatchCount
-        ? silentSuccessLabel
-        : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
-      showToast(msg, 'success');
+      const warnings = Array.isArray(res.reconciliationWarnings)
+        ? res.reconciliationWarnings : [];
+      const msg = warnings.length
+        ? `${res.inserted.length} vendite registrate. ${warnings.length} scorte da verificare nel Registro.`
+        : silentSuccessLabel && queue.length === expectedBatchCount
+          ? silentSuccessLabel
+          : `Sincronizzate ${res.inserted.length} vendite sul foglio Google!`;
+      showToast(msg, warnings.length ? 'error':'success');
+    }
+    if (!backupOk && store.getPendingQueue().length>0 && !silentAutoSync) {
+      showToast('Coda salvata, ma copia di recupero non aggiornata: esportala da Storico.', 'error');
     }
   } catch (err) {
     if (!silentAutoSync) {
@@ -1702,13 +1832,22 @@ async function handleUndoRemoteSale(sale) {
 
 function renderHistory() {
   const queue = store.getPendingQueue();
+  const summary = store.getPendingSummary();
   const pendingWrap = $('pending-list');
   clearNode(pendingWrap);
 
   $('pending-subtitle').textContent = queue.length === 0
-    ? 'Tutte le vendite sono sincronizzate'
-    : `${queue.length} vendite in attesa di invio`;
+    ? 'Nessun incasso in sospeso su questo telefono'
+    : `${queue.length} righe di vendita ancora da sincronizzare`;
+  $('pending-money-amount').textContent = formatEur(summary.total);
+  $('pending-money-detail').textContent = summary.sales
+    ? `${summary.pieces} pezzi · ${summary.sales} righe · ${summary.errors} con errore da verificare`
+    : 'Nessun incasso da sincronizzare su questo dispositivo.';
+  $('pending-reconciliation-message').textContent = summary.errors
+    ? 'ATTENZIONE: alcune vendite già incassate sono state rifiutate dal server. Restano salvate qui: esporta una copia e verifica gli errori.'
+    : 'Ogni incasso resta sul telefono finché Google Sheets non lo conferma. Non cancellare i dati dell’app.';
   $('btn-sync-now').disabled = queue.length === 0 || uiState.isSyncing;
+  $('btn-export-pending').disabled = queue.length === 0;
 
   if (queue.length === 0) {
     pendingWrap.appendChild(el('div', { className: 'empty-state', text: 'Nessuna vendita in coda offline.' }));
@@ -1726,20 +1865,14 @@ function renderHistory() {
             el('div', {
               className: 'sale-log-meta',
               text: `Qtà ${item.qty} · ${item.payment}${total !== null ? ' · ' + formatEur(total) : ''}${item.market ? ' · ' + item.market : ''}${item.note ? ' · ' + item.note : ''}`
+            }),
+            el('div', {
+              className: item.syncError ? 'pending-error-copy' : 'pending-wait-copy',
+              text: item.syncError
+                ? 'DA VERIFICARE · '+item.syncError
+                : 'INCASSATA · attende conferma Google Sheets'
             })
-          ),
-          el('button', {
-            type: 'button',
-            className: 'undo-btn',
-            text: 'Rimuovi',
-            onClick: () => {
-              store.removePendingByTxIds([item.txId]);
-              renderPendingBadges();
-              renderCatalog();
-              renderHistory();
-              showToast('Vendita rimossa dalla coda locale.');
-            }
-          })
+          )
         )
       );
     }
@@ -1831,6 +1964,15 @@ function bindEvents() {
   $('btn-refresh-catalog').addEventListener('click', () => refreshBootstrap({ showFeedback: true }));
   $('btn-sync-header').addEventListener('click', () => syncPendingSales());
   $('btn-sync-now').addEventListener('click', () => syncPendingSales());
+  $('offline-queue-banner').addEventListener('click', () => switchView('history'));
+  $('btn-export-pending').addEventListener('click', exportPendingSales);
+  $('btn-recover-pending').addEventListener('click', () => void recoverPendingSales());
+  $('btn-import-pending').addEventListener('click', () => $('pending-import-file').click());
+  $('pending-import-file').addEventListener('change', (event) => {
+    const file=event.target.files?.[0];
+    event.target.value='';
+    if (file) void importPendingSalesFile(file);
+  });
 
   const btnModeSingle = $('btn-mode-single');
   if (btnModeSingle) {
@@ -2212,6 +2354,8 @@ function registerServiceWorker() {
 }
 
 function init() {
+  // Gli errori rifiutati sono persistenti: non creare retry infiniti dopo un riavvio.
+  uiState.rejectedQueueHold = store.getPendingSummary().errors > 0;
   bindEvents();
   registerServiceWorker();
   renderNetworkStatus();

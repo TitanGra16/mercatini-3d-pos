@@ -74,6 +74,8 @@ function doGet(e) {
         action: 'ping',
         schema: CONFIG.API_SCHEMA,
         txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
+      paidSaleReconciliationVersion: 1,
+        paidSaleReconciliationVersion: 1,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
@@ -155,6 +157,7 @@ function doPost(e) {
         inserted: result.inserted,
         skippedDuplicates: result.skippedDuplicates,
         errors: result.errors,
+        reconciliationWarnings: result.reconciliationWarnings,
         products: readCatalog_(ss),
         recentSales: readRecentSales_(ss, CONFIG.RECENT_SALES_LIMIT)
       });
@@ -379,6 +382,7 @@ function recordSales_(ss, salesList) {
   const inserted = [];
   const skippedDuplicates = [];
   const errors = [];
+  const reconciliationWarnings = [];
 
   // Trova tutte le righe libere correnti in colonna C tra VENDITE_START_ROW e totalRow - 1
   let freeRows = findSafeSalesRows_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
@@ -422,11 +426,16 @@ function recordSales_(ss, salesList) {
     }
 
     const stockInfo = stockByCode.get(code);
+    // Solo una vendita già incassata sul dispositivo può superare un'anomalia
+    // del Magazzino. Il PIN e il txId restano obbligatori; non si inventano codici
+    // o prezzi, e l'anomalia viene salvata in modo visibile nel Registro.
+    const paidLocally = item.paidLocally === true;
     if (!stockInfo) {
-      errors.push({index:i,txId,code,error:'Codice non presente nel Catalogo.'});
+      errors.push({index:i,txId,code,codeError:'PRODUCT_NOT_FOUND',
+        error:'Vendita incassata da verificare: articolo '+code+' non più presente nel Catalogo. Non cancellare dalla coda.'});
       continue;
     }
-    if (!stockInfo.marketActive) {
+    if (!stockInfo.marketActive && !paidLocally) {
       errors.push({index:i,txId,code,error:'Articolo disattivato nel Catalogo (Mercatino = No).'});
       continue;
     }
@@ -440,40 +449,31 @@ function recordSales_(ss, salesList) {
       errors.push({index:i,txId,code,error:'Lo sconto supera il totale della vendita.'});
       continue;
     }
-    // Senza conteggio iniziale il POS non può sottrarre scorte affidabili.
-    // Impedisce di contare a posteriori le stesse vendite due volte.
-    if (stockInfo.remaining === null || stockInfo.remaining === undefined) {
-      errors.push({index:i,txId,code,codeError:'STOCK_NOT_COUNTED',
-        error:'Conta prima la scorta reale in Magazzino!C per ' + code + '.'});
+    const rawAvailable = stockInfo.remaining;
+    const knownStock = rawAvailable !== null && rawAvailable !== undefined &&
+      Number.isFinite(Number(rawAvailable));
+    const available = knownStock ? Math.floor(Number(rawAvailable)) : null;
+    const needsReview = !stockInfo.marketActive || available === null || qty > available;
+    if (needsReview && !paidLocally) {
+      if (available === null) {
+        errors.push({index:i,txId,code,codeError:'STOCK_NOT_COUNTED',
+          error:'Conta prima la scorta reale in Magazzino!C per ' + code + '.'});
+      } else {
+        errors.push({index:i,txId,code,codeError:available <= 0?'OUT_OF_STOCK':'INSUFFICIENT_STOCK',
+          available:Math.max(0,available),
+          error:'Disponibilità insufficiente per '+code+': richiesti '+qty+
+            ', disponibili '+Math.max(0,available)+'.'});
+      }
       continue;
     }
-    if (stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
-      const avail = Math.max(0, Math.floor(Number(stockInfo.remaining)));
-      if (avail <= 0) {
-        errors.push({
-          index: i,
-          txId: txId,
-          code: code,
-          codeError: 'OUT_OF_STOCK',
-          available: 0,
-          error: 'Articolo ' + code + ' esaurito (0 disponibili).'
-        });
-        continue;
-      }
-      if (qty > avail) {
-        errors.push({
-          index: i,
-          txId: txId,
-          code: code,
-          codeError: 'INSUFFICIENT_STOCK',
-          available: avail,
-          error: 'Disponibilità insufficiente per ' + code + ': richiesti ' + qty + ', disponibili ' + avail + '.'
-        });
-        continue;
-      }
-      // Scala subito la disponibilità in memoria per eventuali altre vendite nello stesso batch
-      stockInfo.remaining = avail - qty;
-    }
+    const stockWarning = needsReview
+      ? 'SCORTE DA VERIFICARE' + (!stockInfo.marketActive ? ' - articolo disattivato' : '') +
+        (available === null ? ' - conteggio mancante' :
+          ' - disponibili '+available+', venduti '+qty)
+      : '';
+    // Non correggere artificialmente il Magazzino: una scorta negativa deve
+    // restare visibile come "Verificare", perché i pezzi sono stati consegnati.
+    if (available !== null) stockInfo.remaining = available - qty;
 
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
     if (freeRows.length === 0) {
@@ -488,7 +488,11 @@ function recordSales_(ss, salesList) {
     const saleDate = parseSpreadsheetDate_(ss, item.date);
     const market = sanitizeCellText_(item.market, CONFIG.MAX_MARKET_LEN);
     const payment = normalizePayment_(item.payment, validPayments);
-    const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
+    const rawNote = String(item.note || '');
+    const note = sanitizeCellText_(
+      stockWarning ? '[SCORTE DA VERIFICARE] '+rawNote : rawNote,
+      CONFIG.MAX_NOTE_LEN
+    );
 
     // Scrittura coerente A:N in UN SOLO setValues, mantenendo le formule I e K.
     // N conserva l'ID per verificare l'annullamento e recuperare POST interrotti.
@@ -506,6 +510,10 @@ function recordSales_(ss, salesList) {
     txLog.sheet.appendRow([new Date(), txId, 'VENDITA', targetRow, code]);
     txLog.used.set(txId, {row:targetRow,code});
     processedSet.add(txId);
+    if (stockWarning) {
+      reconciliationWarnings.push({txId,code,row:targetRow,
+        codeError:'STOCK_RECONCILIATION',message:stockWarning});
+    }
 
     inserted.push({
       row: targetRow,
@@ -526,7 +534,8 @@ function recordSales_(ss, salesList) {
   return {
     inserted: inserted,
     skippedDuplicates: skippedDuplicates,
-    errors: errors
+    errors: errors,
+    reconciliationWarnings: reconciliationWarnings
   };
 }
 

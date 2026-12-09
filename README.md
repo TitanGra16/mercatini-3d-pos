@@ -71,3 +71,19 @@ Se la Cassa è in **modalità Demo**, esci dalla Demo prima di stampare etichett
 **Sicurezza operativa:** prima del pagamento devi inserire le quantità reali nel Magazzino. Prezzi mancanti, sconti eccessivi e scorte non contate bloccano il pagamento. Svuotare uno scontrino richiede conferma. Le transazioni sincronizzate sono registrate nel Registro Vendite dalla riga 75. Dopo la migrazione ID, ogni vendita ha anche un txId persistente in N e nel journal tecnico. Se la rete manca, la coda locale conserva i movimenti fino alla sincronizzazione, senza perderli o duplicarli tramite ID transazione.
 
 La nuova schermata usa lo stesso backend Apps Script v2 e non richiede un altro deployment; non modificare `Code.gs` o `Magazzino.gs` per il redesign della Cassa.
+
+## Vendite offline e coda protetta (v16 · in attivazione)
+
+Durante un mercatino gli incassi vengono prima salvati sul **telefono utilizzato** con un ID univoco. La Cassa mostra un banner con il **totale in euro non ancora sincronizzato**, i pezzi e le righe in attesa. Quando torna la connessione, invia gli stessi ID: dopo conferma le righe vengono rimosse dalla coda, non prima.
+
+**Niente cancellazione con un solo tap:** non esiste più il vecchio pulsante "Rimuovi" accanto alle vendite già incassate. Errori di sincronizzazione restano associati all'ID; ripetere l'invio non deve produrre doppio incasso sul foglio.
+
+**Scorte fisiche:** se il cliente ha già pagato e ricevuto il pezzo, il nuovo backend registra la vendita anche quando le giacenze online non sono aggiornate. Appone `[SCORTE DA VERIFICARE]` nella nota del Registro e lascia un eventuale valore negativo in Magazzino!F, da correggere con il normale conteggio fisico; non nasconde le differenze.
+
+**Backup della coda:** il browser salva la coda in localStorage e crea una seconda copia locale in IndexedDB quando disponibile. In **Storico → Esporta copia di sicurezza** puoi generare un JSON contenente le vendite non sincronizzate (senza URL e PIN). Il ripristino è sempre manuale: puoi recuperare una copia da IndexedDB o **importare un JSON esportato anche su un altro telefono**, dopo aver configurato lo stesso gestionale. In entrambi i casi sono conservati gli ID originali per il controllo dei duplicati. Nessun sistema locale può recuperare dati cancellati insieme alla memoria del browser o da un telefono smarrito: sincronizza prima di fine giornata e salva una copia se resti offline a lungo.
+
+Le code appartengono a **ciascun telefono**: per chiudere il mercatino controlla l'importo in attesa su ogni dispositivo, poi sincronizza e verifica il Registro. Non presumere che "Online" significhi che ogni vendita è già registrata.
+
+### Nuovo deployment obbligatorio per la v16
+
+La modifica richiede il backend `Code.gs` con `paidSaleReconciliationVersion:1`. Prima di rendere pubblica la nuova PWA, copia il [Code.gs aggiornato](apps-script/Code.gs) nel progetto Apps Script collegato al foglio e rilascia **una nuova versione del deployment esistente**, senza modificare `Magazzino.gs`, URL e PIN. Il `ping` deve mostrare `paidSaleReconciliationVersion:1`; poi puoi unire la PR #6 in `Main`. Fino ad allora i dispositivi usano la versione precedente.
