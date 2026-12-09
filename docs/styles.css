@@ -2508,3 +2508,40 @@ body.has-floating-cart .toast {
   .bottom-nav .nav-item { font-size: .64rem; letter-spacing: -.02em; }
   .bottom-nav .nav-item span { max-width: 100%; }
 }
+
+
+/* ==========================================================================
+   Ricevute di cortesia · accesso rapido dopo incasso e ristampa Storico.
+   Nessuna azione fiscale e nessuna nuova registrazione di vendita.
+   ========================================================================== */
+.last-receipt-card {
+  background: linear-gradient(135deg, #f1faf6 0%, #fffefb 100%);
+  border: 1px solid #b6dace;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+.last-receipt-copy { display: grid; gap: 4px; }
+.last-receipt-eyebrow {
+  color: #387c66;
+  font-size: .69rem;
+  letter-spacing: .13em;
+  font-weight: 850;
+}
+.last-receipt-copy strong { color: #235d54; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.last-receipt-copy p { margin: 0; color: var(--ink-muted); font-size: .86rem; line-height: 1.5; }
+.last-receipt-card small { color: var(--ink-muted); font-size: .73rem; text-align: center; }
+.receipt-history-item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.receipt-history-item .btn { flex: 0 0 auto; white-space: nowrap; text-decoration: none; }
+.receipt-history-state { font-size: .75rem; color: #417b68; margin-top: 5px; font-weight: 750; }
+.receipt-blocked-label { font-size: .75rem; font-weight: 750; color: var(--danger-ink); padding: 8px; }
+.receipt-history-help {
+  font-size: .78rem;
+  color: var(--ink-muted);
+  line-height: 1.5;
+  margin: 14px 0 0;
+}
+@media (max-width: 370px) {
+  .receipt-history-item { flex-wrap: wrap; }
+  .receipt-history-item .btn { width: 100%; }
+}
