@@ -15,13 +15,15 @@
  */
 
 const CONFIG = {
-  SHEET_CATALOGO: 'Catalogo & Magazzino',
+  SHEET_CATALOGO: 'Catalogo',
+  SHEET_MAGAZZINO: 'Magazzino',
   CATALOGO_START_ROW: 6,
   CATALOGO_TOTAL_LABEL: 'TOTALI',
   CATALOGO_MARKET_COL: 21, // Colonna U: "Mercatino" ("Sì" / "No")
 
   SHEET_VENDITE: 'Registro Vendite',
-  VENDITE_START_ROW: 5,
+  VENDITE_START_ROW: 5,   // Lettura dello storico
+  VENDITE_WRITE_START_ROW: 75, // Prima riga riservata alle NUOVE vendite
   VENDITE_TOTAL_LABEL: 'TOTALI',
 
   SHEET_MERCATINI: 'Mercatini & Spese',
@@ -68,20 +70,6 @@ function doGet(e) {
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
-    }
-
-    if (needsWorkbookFormulaHealing_(ss)) {
-      const lock = LockService.getScriptLock();
-      if (lock.tryLock(10000)) {
-        try {
-          const healed = healWorkbookFormulas_(ss);
-          if (healed > 0) {
-            SpreadsheetApp.flush();
-          }
-        } finally {
-          lock.releaseLock();
-        }
-      }
     }
 
     return jsonResponse_({
@@ -187,17 +175,7 @@ function doPost(e) {
     }
 
     if (action === 'syncMarketCatalog') {
-      const syncResult = syncMarketCatalog_(ss);
-      SpreadsheetApp.flush();
-
-      return jsonResponse_({
-        ok: true,
-        action: 'syncMarketCatalog',
-        timestamp: new Date().toISOString(),
-        spreadsheetName: ss.getName(),
-        sync: syncResult,
-        products: readCatalog_(ss)
-      });
+      return jsonResponse_({ok:false,error:'Allineamento vecchio catalogo DISABILITATO: potrebbe sovrascrivere i tuoi prodotti.'});
     }
 
     return jsonResponse_({ ok: false, error: 'Azione non supportata: ' + action });
@@ -227,51 +205,47 @@ function isMarketActiveFlag_(rawVal) {
 
 function readCatalog_(ss, options) {
   const includeInactive = Boolean(options && options.includeInactive);
-  const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
-  const totalRow = findTotalRow_(sheet, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
-  const lastDataRow = totalRow > CONFIG.CATALOGO_START_ROW
-    ? totalRow - 1
-    : sheet.getLastRow();
-
-  if (lastDataRow < CONFIG.CATALOGO_START_ROW) {
-    return [];
-  }
-
-  const numRows = lastDataRow - CONFIG.CATALOGO_START_ROW + 1;
-  const maxCols = typeof sheet.getMaxColumns === 'function'
-    ? sheet.getMaxColumns()
-    : CONFIG.CATALOGO_MARKET_COL;
-  const colsToRead = maxCols >= CONFIG.CATALOGO_MARKET_COL ? CONFIG.CATALOGO_MARKET_COL : 16;
-  const values = sheet.getRange(CONFIG.CATALOGO_START_ROW, 1, numRows, colsToRead).getValues();
-  const products = [];
-
-  for (let i = 0; i < values.length; i++) {
-    const row = values[i];
-    const code = String(row[0] || '').trim();
-    if (!code) continue;
-
-    const marketActive = colsToRead >= CONFIG.CATALOGO_MARKET_COL
-      ? isMarketActiveFlag_(row[CONFIG.CATALOGO_MARKET_COL - 1])
-      : true;
+  const catalog = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
+  const inventory = getRequiredSheet_(ss, CONFIG.SHEET_MAGAZZINO);
+  const catalogTotal = findTotalRow_(catalog, CONFIG.CATALOGO_START_ROW, CONFIG.CATALOGO_TOTAL_LABEL);
+  if (catalogTotal < CONFIG.CATALOGO_START_ROW) throw new Error('Riga TOTALI Catalogo non trovata.');
+  const end = catalogTotal - 1;
+  const catalogRows = catalog.getRange(CONFIG.CATALOGO_START_ROW, 1, end - CONFIG.CATALOGO_START_ROW + 1, CONFIG.CATALOGO_MARKET_COL).getValues();
+  // La riga di Magazzino è associata tramite codice, mai tramite la posizione.
+  const stockRows = inventory.getRange(6, 1, 110, 8).getValues();
+  const byCode = new Map();
+  stockRows.forEach((s) => {
+    const code = String(s[0] || '').trim().toUpperCase();
+    if (!code) return;
+    if (byCode.has(code)) throw new Error('Codice duplicato in Magazzino: ' + code);
+    byCode.set(code, s);
+  });
+  const products = [], used = new Set();
+  for (let i=0; i<catalogRows.length; i++) {
+    const r = catalogRows[i], code = String(r[0] || '').trim().toUpperCase();
+    const name = String(r[1] || '').trim();
+    if (!code || !name) continue; // Le righe predisposte con solo codice NON sono prodotti.
+    if (used.has(code)) throw new Error('Codice duplicato nel Catalogo: ' + code);
+    used.add(code);
+    const marketActive = isMarketActiveFlag_(r[20]);
     if (!includeInactive && !marketActive) continue;
-
+    const s = byCode.get(code);
+    const counted = Boolean(s && s[2] !== '' && s[2] !== null);
+    const remaining = counted ? toNullableNumber_(s[5]) : null;
     products.push({
       row: CONFIG.CATALOGO_START_ROW + i,
-      code: code,
-      name: String(row[1] || '').trim(),
-      category: String(row[2] || '').trim(),
-      material: String(row[3] || '').trim(),
-      variant: String(row[4] || '').trim(),
-      price: toNullableNumber_(row[9]),      // Col J: Prezzo Vendita (€)
-      produced: toNullableNumber_(row[11]),  // Col L: Qtà Prodotta
-      sold: toNumber_(row[12], 0),           // Col M: Qtà Venduta
-      remaining: toNullableNumber_(row[13]), // Col N: Rimanenti
-      minStock: toNullableNumber_(row[14]),  // Col O: Scorta Min.
-      stockStatus: String(row[15] || '').trim(), // Col P: Stato Scorta
-      marketActive: marketActive
+      code, name, category:String(r[2] || '').trim(),
+      material:String(r[3] || '').trim(),variant:String(r[4] || '').trim(),
+      price:toNullableNumber_(r[9]),
+      unitCost:toNullableNumber_(r[8]),
+      produced:null, // Quantità storiche nascoste NON sono giacenze verificate.
+      sold:s ? toNumber_(s[4],0) : 0,
+      remaining,
+      minStock:s ? toNullableNumber_(s[6]) : null,
+      stockStatus:counted ? String(s[7] || '').trim() : 'Da contare',
+      marketActive
     });
   }
-
   return products;
 }
 
@@ -374,12 +348,16 @@ function recordSales_(ss, salesList) {
     const p = catalogItems[c];
     stockByCode.set(String(p.code || '').toUpperCase(), {
       remaining: p.remaining,
-      name: p.name
+      name: p.name,
+      category: p.category,
+      unitCost: p.unitCost,
+      price: p.price,
+      marketActive: p.marketActive
     });
   }
 
   let totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
-  if (totalRow < CONFIG.VENDITE_START_ROW) {
+  if (totalRow <= CONFIG.VENDITE_WRITE_START_ROW) {
     throw new Error('Riga TOTALI non trovata nel foglio "' + CONFIG.SHEET_VENDITE + '".');
   }
 
@@ -388,7 +366,7 @@ function recordSales_(ss, salesList) {
   const errors = [];
 
   // Trova tutte le righe libere correnti in colonna C tra VENDITE_START_ROW e totalRow - 1
-  let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
+  let freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
 
   for (let i = 0; i < salesList.length; i++) {
     const item = salesList[i] && typeof salesList[i] === 'object' ? salesList[i] : {};
@@ -417,8 +395,28 @@ function recordSales_(ss, salesList) {
       continue;
     }
 
-    // Verifica giacenza disponibile (se Qtà Prodotta è compilata sul foglio -> remaining !== null)
     const stockInfo = stockByCode.get(code);
+    if (!stockInfo) {
+      errors.push({index:i,txId,code,error:'Codice non presente nel Catalogo.'});
+      continue;
+    }
+    if (!stockInfo.marketActive) {
+      errors.push({index:i,txId,code,error:'Articolo disattivato nel Catalogo (Mercatino = No).'});
+      continue;
+    }
+    const price = item.unitPrice === undefined || item.unitPrice === null || item.unitPrice === ''
+      ? stockInfo.price : parseBoundedCurrency_(item.unitPrice, null, 0, CONFIG.MAX_DISCOUNT);
+    if (price === null || price === undefined) {
+      errors.push({index:i,txId,code,error:'Inserisci un prezzo per questa vendita.'});
+      continue;
+    }
+    if (discount > Math.round(qty * price * 100) / 100) {
+      errors.push({index:i,txId,code,error:'Lo sconto supera il totale della vendita.'});
+      continue;
+    }
+    // Quando il conteggio iniziale è ancora vuoto, la giacenza è sconosciuta,
+    // non zero: nessuna quantità viene inventata.
+    
     if (stockInfo && stockInfo.remaining !== null && stockInfo.remaining !== undefined) {
       const avail = Math.max(0, Math.floor(Number(stockInfo.remaining)));
       if (avail <= 0) {
@@ -449,9 +447,8 @@ function recordSales_(ss, salesList) {
 
     // Se le righe libere stanno per finire, espande automaticamente prima della riga TOTALI
     if (freeRows.length === 0) {
-      healSalesSheetFormulas_(ss, sheet);
       totalRow = expandSalesRows_(sheet, totalRow, CONFIG.EXPAND_ROWS_CHUNK);
-      freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_START_ROW, totalRow - 1);
+      freeRows = findFreeRowsInColumnC_(sheet, CONFIG.VENDITE_WRITE_START_ROW, totalRow - 1);
       if (freeRows.length === 0) {
         throw new Error('Impossibile trovare o creare righe libere in "' + CONFIG.SHEET_VENDITE + '".');
       }
@@ -463,10 +460,13 @@ function recordSales_(ss, salesList) {
     const payment = normalizePayment_(item.payment, validPayments);
     const note = sanitizeCellText_(item.note, CONFIG.MAX_NOTE_LEN);
 
-    // Scrive SOLO le colonne di input (A, B, C, F, H, L, M) lasciando intatte D, E, G, I, J, K
-    sheet.getRange(targetRow, 1, 1, 3).setValues([[saleDate, market, code]]);
-    sheet.getRange(targetRow, 6).setValue(qty);
-    sheet.getRange(targetRow, 8).setValue(discount);
+    // Snapshot: prezzo/categoria/nome/costo rimangono quelli della vendita,
+    // anche se in futuro il Catalogo cambia. I e K restano formule di riga.
+    const unitCost = stockInfo.unitCost === null ? 0 : stockInfo.unitCost;
+    sheet.getRange(targetRow, 1, 1, 8).setValues([[
+      saleDate, market, code, stockInfo.name, stockInfo.category, qty, price, discount
+    ]]);
+    sheet.getRange(targetRow, 10).setValue(roundCurrency_(qty * unitCost));
     sheet.getRange(targetRow, 12, 1, 2).setValues([[payment, note]]);
 
     if (txId) {
@@ -478,6 +478,7 @@ function recordSales_(ss, salesList) {
       txId: txId || null,
       code: code,
       qty: qty,
+      unitPrice: price,
       discount: discount,
       payment: payment,
       market: market,
@@ -485,8 +486,7 @@ function recordSales_(ss, salesList) {
     });
   }
 
-  // Ripara automaticamente eventuali formule mancanti o in #ERROR! su tutto Registro Vendite
-  healWorkbookFormulas_(ss);
+  // Non riparare mai automaticamente le vecchie vendite: contengono snapshot storici.
   saveProcessedTxIds_(processedSet);
 
   return {
@@ -508,7 +508,7 @@ function undoSale_(ss, payload) {
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_VENDITE);
   const totalRow = findTotalRow_(sheet, CONFIG.VENDITE_START_ROW, CONFIG.VENDITE_TOTAL_LABEL);
 
-  if (rowNum < CONFIG.VENDITE_START_ROW || (totalRow > 0 && rowNum >= totalRow)) {
+  if (rowNum < CONFIG.VENDITE_WRITE_START_ROW || (totalRow > 0 && rowNum >= totalRow)) {
     throw new Error('Numero di riga fuori intervallo: ' + rowNum);
   }
 
@@ -519,13 +519,10 @@ function undoSale_(ss, payload) {
     );
   }
 
-  // Pulisce SOLO le colonne di input (A, B, C, F, H, L, M) preservando tutte le formule
-  sheet.getRange(rowNum, 1, 1, 3).clearContent();
-  sheet.getRange(rowNum, 6).clearContent();
-  sheet.getRange(rowNum, 8).clearContent();
+  // Solo vendite NUOVE. Svuota gli snapshot; I/K restano intatti.
+  sheet.getRange(rowNum, 1, 1, 8).clearContent();
+  sheet.getRange(rowNum, 10).clearContent();
   sheet.getRange(rowNum, 12, 1, 2).clearContent();
-  // Auto-riparazione locale-safe su tutto il foglio (incluse celle con testo fisso o #ERROR!)
-  healWorkbookFormulas_(ss);
 
   if (txId) {
     const processedSet = loadProcessedTxIds_();
@@ -640,7 +637,7 @@ function expandSalesRows_(sheet, totalRow, count) {
   sheet.insertRowsBefore(anchorRow, count);
 
   const templateRow = anchorRow - 1;
-  const formulaCols = [4, 5, 7, 9, 10, 11]; // D, E, G, I, J, K
+  const formulaCols = [4, 5, 9, 10, 11]; // G è prezzo inserito, non una formula
   for (let c = 0; c < formulaCols.length; c++) {
     const col = formulaCols[c];
     const src = sheet.getRange(templateRow, col);
@@ -650,7 +647,7 @@ function expandSalesRows_(sheet, totalRow, count) {
   }
 
   // Copia la convalida dati e il formato di colonna L (Pagamento) e celle di input
-  const inputCols = [1, 2, 3, 6, 8, 12, 13];
+  const inputCols = [1, 2, 3, 6, 7, 8, 12, 13];
   for (let c = 0; c < inputCols.length; c++) {
     const col = inputCols[c];
     sheet.getRange(templateRow, col).copyTo(
@@ -1177,31 +1174,7 @@ function normalizeShiftedDatesInColumn_(ss, sheet, startRow, totalLabel, dateCol
  * e riallineare eventuali date sfalsate di fuso orario.
  */
 function riparaFormuleRegistroVendite() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const repairedFormulas = healWorkbookFormulas_(ss);
-  const fixedSalesDates = normalizeShiftedDatesInColumn_(
-    ss,
-    ss.getSheetByName(CONFIG.SHEET_VENDITE),
-    CONFIG.VENDITE_START_ROW,
-    CONFIG.VENDITE_TOTAL_LABEL,
-    1
-  );
-  const fixedMarketDates = normalizeShiftedDatesInColumn_(
-    ss,
-    ss.getSheetByName(CONFIG.SHEET_MERCATINI),
-    CONFIG.MERCATINI_START_ROW,
-    CONFIG.MERCATINI_TOTAL_LABEL,
-    2
-  );
-  SpreadsheetApp.flush();
-
-  Logger.log(
-    'Riparazione completata. Formule riparate: ' +
-      repairedFormulas +
-      ' | Date riallineate: ' +
-      (fixedSalesDates + fixedMarketDates)
-  );
-  return repairedFormulas;
+  throw new Error('Riparazione storica disabilitata: non modificare le vendite antecedenti alla riga 75.');
 }
 
 /* ============================================================================
@@ -1297,6 +1270,7 @@ function ensureCatalogRowFormulas_(ss, sheet, targetRow, salesEnd, sep) {
  *  - NON modifica MAI la colonna L ("Qtà Prodotta") né sovrascrive le formule (I, K, M, N, P, Q, R, S).
  */
 function syncMarketCatalog_(ss) {
+  throw new Error('Funzione legacy disabilitata: il Catalogo non deve essere sovrascritto dai vecchi codici 3D-.');
   const sheet = getRequiredSheet_(ss, CONFIG.SHEET_CATALOGO);
   const mCol = CONFIG.CATALOGO_MARKET_COL;
 
@@ -1455,6 +1429,7 @@ function syncMarketCatalog_(ss) {
  * per aggiornare il foglio "Catalogo & Magazzino" ai 31 articoli reali da mercatino.
  */
 function allineaCatalogoMercatini() {
+  throw new Error('Funzione legacy disabilitata. Aggiungi i prodotti nel Catalogo del foglio.');
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const res = syncMarketCatalog_(ss);
   SpreadsheetApp.flush();
