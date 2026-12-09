@@ -97,6 +97,16 @@ describe('Inventía — Cassa semplice e scontrino affidabile',()=>{
     assert.throws(()=>s.checkoutCart({market:'Stiffe',payment:'Contanti'}),/vuoto/i);
     assert.equal(s.getPendingQueue().length,1);
   });
+  it('Demo salva e ripristina lo stato reale, senza perdere la coda',()=>{
+    const app=read('docs/js/app.js');
+    assert.match(app,/DEMO_BACKUP_KEY/);
+    assert.match(app,/hasOpenRealWork/);
+    assert.match(app,/localStorage\.setItem\(DEMO_BACKUP_KEY/);
+    assert.match(app,/store\.saveCatalogState\(previousState\.catalog\)/);
+    assert.match(app,/store\.saveSettings\(\{ activeMarket: previousState\.activeMarket/);
+    assert.match(app,/realPendingWork/);
+    assert.match(app,/modalità Demo non avviata|Modalità Demo non avviata/);
+  });
   it('nuova cache aggiorna anche la PWA installata',()=>{
     const sw=read('docs/sw.js');
     assert.match(sw,/mercatini-3d-pos-v14-checkout-simple/);
