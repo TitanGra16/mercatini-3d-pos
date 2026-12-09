@@ -351,9 +351,10 @@ export function createStore(storageBackend) {
       if (!item || typeof item !== 'object' ||
           !/^[A-Za-z0-9_-]{1,64}$/.test(String(item.txId||'')) ||
           !extractProductCode(item.code) || !Number.isInteger(Number(item.qty)) ||
-          Number(item.qty)<1 || normalizeUnitPrice(item.unitPrice)===null ||
+          Number(item.qty)<1 || Number(item.qty)>999 || normalizeUnitPrice(item.unitPrice)===null ||
           !String(item.payment||'').trim() || !String(item.market||'').trim() ||
           !Number.isFinite(Number(item.discount||0)) ||
+          Number(item.discount||0)<0 || Number(item.discount||0)>10000 ||
           Number(item.discount||0)>Number(item.qty)*Number(item.unitPrice)) {
         throw new Error('Archivio di emergenza danneggiato: nessuna vendita ripristinata.');
       }
