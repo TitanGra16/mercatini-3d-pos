@@ -68,6 +68,7 @@ function inventiaRegistroInstalla() {
 function inventiaRegistroSempliceOnOpen() {
   SpreadsheetApp.getUi().createMenu('Inventía · Registro')
     .addItem('Controlla configurazione', 'inventiaRegistroTest')
+    .addItem('Controlla codici storici prima di sigillare', 'inventiaRegistroControllaCodici')
     .addItem('Prepara fino a riga 2000', 'inventiaRegistroPrepara2000')
     .addItem('Aggiorna vendita selezionata dal codice', 'inventiaRegistroAggiornaSelezionata')
     .addSeparator()
@@ -88,6 +89,28 @@ function inventiaRegistroDisinstalla() {
   });
   SpreadsheetApp.getUi().alert('Automazione disattivata. Nessuna vendita modificata. ' +
     'Gli eventuali blocchi di righe sigillate rimangono in vigore.');
+}
+
+/** Controlla in sola lettura i codici dello storico rispetto al Catalogo attuale.
+ * Non corregge nulla: il quaderno determina il prodotto realmente venduto. */
+function inventiaRegistroControllaCodici() {
+  var ss=SpreadsheetApp.getActiveSpreadsheet(),sh=inventiaRvCheck_(ss);
+  var map=inventiaRvCatalog_(ss),total=inventiaRvTotal_(sh);
+  var rows=sh.getRange(5,3,total-5,3).getValues(),problems=[];
+  rows.forEach(function(r,i) {
+    var code=String(r[0]||'').trim().toUpperCase();
+    if (!code) return;
+    var item=map[code];
+    if (!item) problems.push('Riga '+(i+5)+': '+code+' non presente/completo nel Catalogo');
+    else if (String(r[1]||'').trim()!==item.name ||
+             String(r[2]||'').trim()!==item.category)
+      problems.push('Riga '+(i+5)+': '+code+' / '+String(r[1]||'')+
+        ' → Catalogo: '+item.name);
+  });
+  SpreadsheetApp.getUi().alert(problems.length
+    ? 'Da verificare col quaderno: '+problems.length+' righe.\n'+problems.slice(0,30).join('\n')+
+      (problems.length>30?'\n... e altre '+(problems.length-30):'')
+    : 'Nessuna incongruenza codice/nome/categoria rilevata. Verifica comunque prezzi, date e sconti col quaderno.');
 }
 
 function inventiaRegistroSempliceOnEdit(e) {
@@ -321,7 +344,7 @@ function inventiaRegistroCongela() {
     throw new Error('Ultima riga non valida.');
   var start=Math.max(frozen+1,5);
   var data=sh.getRange(start,1,through-start+1,14).getValues();
-  var problems=inventiaRvControllaChiusura_(data,start);
+  var problems=inventiaRvControllaChiusura_(data,start,inventiaRvCatalog_(ss));
   if (problems.length) {
     ui.alert('NON congelato: correggi prima queste righe ('+problems.length+
       ' problemi):\n'+problems.slice(0,15).join('\n'));
@@ -339,7 +362,7 @@ function inventiaRegistroCongela() {
       throw new Error('Il Registro è cambiato durante la conferma; riprova.');
     SpreadsheetApp.flush();
     data=sh.getRange(start,1,through-start+1,14).getValues();
-    problems=inventiaRvControllaChiusura_(data,start);
+    problems=inventiaRvControllaChiusura_(data,start,inventiaRvCatalog_(ss));
     if (problems.length) throw new Error('I dati sono cambiati. Correggi: '+problems[0]);
     // Backup esterno prima di cambiare formule o protezioni. Fallisce chiuso.
     var backup=DriveApp.getFileById(ss.getId())
@@ -383,11 +406,19 @@ function inventiaRegistroCongela() {
   } finally {lock.releaseLock();}
 }
 
-function inventiaRvControllaChiusura_(rows,first) {
+function inventiaRvControllaChiusura_(rows,first,catalog) {
   var errors=[];
   rows.forEach(function(v,i){
     var r=first+i, code=String(v[2]||'').trim();
     if (!/^ART-[0-9]{3,}$/.test(code)) {errors.push('Riga '+r+': codice mancante/invalido');return;}
+    if (catalog) {
+      var expectedItem=catalog[code];
+      if (!expectedItem || String(v[3]||'').trim()!==expectedItem.name ||
+          String(v[4]||'').trim()!==expectedItem.category) {
+        errors.push('Riga '+r+': codice/nome/categoria non corrispondono al Catalogo; verifica col quaderno');
+        return;
+      }
+    }
     if (!v[0] || !String(v[1]||'').trim() || !String(v[3]||'').trim() ||
         !String(v[4]||'').trim() || !String(v[11]||'').trim()) {
       errors.push('Riga '+r+': data/mercatino/nome/categoria/pagamento mancanti');return;
@@ -482,7 +513,7 @@ function inventiaRvCatalog_(ss) {
       items[code]=null;
     } else {
       // Prezzo mancante: non si inventa. G viene svuotata e segnata da
-      // compilare manualmente. ART-041 al momento non ha listino.
+      // compilare manualmente; il codice con prezzo mancante può cambiare.
       items[code]={name:String(row[1]).trim(),category:String(row[2]).trim(),
         price:typeof price==='number' && Number.isFinite(price) && price>=0 ? price:null,
         unitCost:typeof cost==='number' && Number.isFinite(cost) && cost>=0 ? cost:null};
