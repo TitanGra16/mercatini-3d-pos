@@ -111,6 +111,7 @@ describe('Inventía — Etichette POS v2',()=>{
     assert.match(html,/ART-001/);
     assert.doesNotMatch(html,/3D-001/);
     assert.match(html,/Content-Security-Policy/);
+    assert.match(html, /connect-src[^"]*https:\/\/script\.google\.com/);
   });
   it('stampa usa il formato A4 con 4 o 5 colonne; selettori mai in stampa',()=>{
     const css=fs.readFileSync('docs/labels.css','utf8');
