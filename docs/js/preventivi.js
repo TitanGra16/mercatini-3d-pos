@@ -36,7 +36,7 @@ function showStatus(message, isError) {
   const el = $('status-message');
   el.textContent = message || '';
   el.classList.toggle('is-error', !!isError);
-  if (message) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (message) el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
 }
 function makeInput(key, type, placeholder, min, step) {
   const el = document.createElement('input');
