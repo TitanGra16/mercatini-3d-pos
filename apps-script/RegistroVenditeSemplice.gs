@@ -186,9 +186,17 @@ function inventiaRvCompletaRiga_(sh,row,item) {
   }
   var qty=sh.getRange(row,6).getValue();
   sh.getRange(row,4,1,2).setValues([[item.name,item.category]]);
-  sh.getRange(row,7).setValue(item.price); // VALORE FISSO, non formula Catalogo
+  var priceCell=sh.getRange(row,7);
+  if (typeof item.price==='number') {
+    priceCell.setValue(item.price); // VALORE FISSO, non formula Catalogo
+    priceCell.clearNote();
+  } else {
+    priceCell.clearContent();
+    priceCell.setNote('PREZZO ASSENTE IN CATALOGO: ricavalo dal quaderno e inseriscilo qui prima di congelare.');
+  }
   var cost=sh.getRange(row,10);
-  if (typeof qty==='number' && Number.isInteger(qty) && qty>0) {
+  if (typeof qty==='number' && Number.isInteger(qty) && qty>0 &&
+      typeof item.unitCost==='number') {
     cost.setValue(inventiaRvRound_(qty*item.unitCost));
   } else {
     cost.clearContent();
@@ -214,7 +222,8 @@ function inventiaRvRicalcolaDopoModifica_(ss,sh,row,colStart,colEnd) {
       var item=inventiaRvCatalog_(ss)[code];
       var qty=sh.getRange(row,6).getValue();
       if (item) {
-        if (typeof qty==='number'&&Number.isInteger(qty)&&qty>0) {
+        if (typeof qty==='number'&&Number.isInteger(qty)&&qty>0 &&
+            typeof item.unitCost==='number') {
           cost.setValue(inventiaRvRound_(qty*item.unitCost));
         } else cost.clearContent();
       }
@@ -346,7 +355,11 @@ function inventiaRegistroCongela() {
       ]]);
     }
     var now=new Date();
-    archive.getRange(archive.getLastRow()+1,1,data.length,16)
+    var next=archive.getLastRow()+1;
+    var needed=next+data.length-1;
+    if (archive.getMaxRows()<needed)
+      archive.insertRowsAfter(archive.getMaxRows(),needed-archive.getMaxRows());
+    archive.getRange(next,1,data.length,16)
       .setValues(data.map(function(v,i){return [start+i,now].concat(v);}));
     if (!archive.isSheetHidden()) archive.hideSheet();
     // I/K non dipendono più da formule: è un vero snapshot completo.
@@ -465,15 +478,14 @@ function inventiaRvCatalog_(ss) {
     if(!/^ART-[0-9]{3,}$/.test(code)) return;
     if(items[code]) throw new Error('Codice duplicato in Catalogo: '+code);
     var price=row[9],cost=row[8];
-    if (!String(row[1]||'').trim() || !String(row[2]||'').trim() ||
-        typeof price!=='number' || !Number.isFinite(price) || price<0 ||
-        typeof cost!=='number' || !Number.isFinite(cost) || cost<0) {
-      // Non inventare prezzi o costi: un codice privo di listino valido
-      // è considerato non pronto per completare vendite.
+    if (!String(row[1]||'').trim() || !String(row[2]||'').trim()) {
       items[code]=null;
     } else {
+      // Prezzo mancante: non si inventa. G viene svuotata e segnata da
+      // compilare manualmente. ART-041 al momento non ha listino.
       items[code]={name:String(row[1]).trim(),category:String(row[2]).trim(),
-        price:price,unitCost:cost};
+        price:typeof price==='number' && Number.isFinite(price) && price>=0 ? price:null,
+        unitCost:typeof cost==='number' && Number.isFinite(cost) && cost>=0 ? cost:null};
     }
   });
   return items;
