@@ -1,10 +1,12 @@
 # Inventía — Magazzino semplice (versione di prova)
 
-## Aggiornamento del 9 dicembre 2026 — Catalogo e Magazzino sincronizzati
+## Aggiornamento del 9 dicembre 2026 — Magazzino compattato e sincronizzazione pronta
 
-Il Google Sheets originale è stato corretto dopo una copia di sicurezza. Adesso **64 codici Catalogo su 64** sono presenti nel Magazzino, senza duplicati. Sono stati inseriti 10 codici in `Magazzino!A48:A57`, fissati i codici `A74:A85`, rimossi i collegamenti dinamici in `A86:A115` e uniformate le formule B ed E (vendite dalla riga **75 in poi**) e F6.
+Il Google Sheets **originale** è stato corretto dopo una copia di sicurezza aggiornata il 9 dicembre 2026. **64 codici Catalogo su 64** sono ora presenti **senza buchi**, ordinati per codice in `Magazzino!A6:A69`; il primo spazio per il prossimo articolo è `Magazzino!A70`. Le vecchie 16 righe 58–73, che separavano ART-053 e ART-054 e conservavano 11 soglie di scorta senza codice, sono state **eliminate fisicamente**; non sono righe soltanto nascoste. Le giacenze e le soglie associate agli articoli sono state confrontate per codice con il backup prima di procedere e sono rimaste invariate.
 
-**La sincronizzazione automatica non è attiva finché i file Apps Script non vengono installati nel progetto associato al foglio e il Magazzino non viene attivato.** Il branch GitHub da solo non modifica la webapp pubblicata.
+Anche dopo la compattazione sono state ripristinate le formule delle colonne B/E/F/H del Magazzino fino alla **riga 115** e le convalide per C/D/G sui posti liberi. Il riepilogo della Dashboard è stato aggiornato per includere `Magazzino!C6:C115` e `F6:F115`. Catalogo e Registro Vendite non sono stati modificati da questa compattazione.
+
+**La sincronizzazione automatica non è attiva finché i file Apps Script non vengono installati nel progetto associato al foglio e il Magazzino non viene attivato.** Il branch GitHub non modifica la webapp pubblicata. Quando sarà installato, il primo articolo nuovo del Catalogo verrà copiato nella prima riga libera del Magazzino senza spostare i 64 articoli esistenti.
 
 ### Installazione della sincronizzazione (provare prima su una copia AGGIORNATA)
 
@@ -17,7 +19,7 @@ Il Google Sheets originale è stato corretto dopo una copia di sicurezza. Adesso
 
 **Come funziona:** compilando manualmente codice e nome in Catalogo A/B, lo script associa il nuovo codice a una riga davvero libera del Magazzino. Non sposta righe, non tocca C/D/G/I/J e non usa la posizione della riga del Catalogo per associare le giacenze. La colonna `Mercatino` decide se mostrare il prodotto nella Cassa, non se tenerlo a Magazzino. Le modifiche via API non attivano `onEdit`: usa il comando del menu in quel caso.
 
-**Soglie legacy:** nel Magazzino le celle `G58:G68` contengono vecchie soglie minime senza articolo. Sono state preservate, ma lo script le evita quando sceglie una nuova riga. Verificale prima di riutilizzare quelle righe.
+**Righe libere:** dopo la compattazione, gli articoli occupano A6:A69 e i prossimi articoli possono essere aggiunti dalla riga 70. Il blocco 58–73 non esiste più come intervallo vuoto; tutte le soglie residue prive di articolo erano nel backup e sono state rimosse insieme alle righe.
 
 **Limiti:** il Magazzino gestito dallo script arriva alla riga 115, mentre il Catalogo ha un totale alla riga 100. Prima di superare questi limiti occorre estendere la struttura in modo coordinato. Il backend POS del repository resta da adeguare/testare separatamente: non usarlo per vendite reali finché non è compatibile.
 
