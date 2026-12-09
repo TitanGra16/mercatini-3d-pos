@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'">
+  <meta name="theme-color" content="#2F767C">
+  <meta name="description" content="Inventía: promemoria d'acquisto non fiscale da stampare in A4 o su stampante termica.">
+  <title>Ricevuta di cortesia — Inventía</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./ricevuta.css">
+</head>
+<body>
+  <header class="receipt-toolbar no-print">
+    <div class="toolbar-inner">
+      <a class="back-link" href="./index.html" aria-label="Torna alla Cassa">← Cassa Inventía</a>
+      <div class="toolbar-title">
+        <strong>Ricevuta di cortesia</strong>
+        <span>Anteprima stampabile · non fiscale</span>
+      </div>
+      <div class="toolbar-actions">
+        <label for="paper-format">Formato
+          <select id="paper-format" aria-label="Scegli formato carta">
+            <option value="58">Termica 58 mm</option>
+            <option value="80" selected>Termica 80 mm</option>
+            <option value="a4">Foglio A4 / PDF</option>
+          </select>
+        </label>
+        <button id="print-button" type="button" disabled>Stampa / Salva PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="receipt-main">
+    <p class="help no-print">Per stampanti termiche scegli 58 o 80 mm e imposta lo stesso formato di carta nel driver della stampante. Su telefono o computer puoi scegliere «Salva come PDF». Questa stampa non registra una seconda vendita.</p>
+    <div id="receipt-message" class="message no-print" role="status" aria-live="polite"></div>
+
+    <article id="receipt-sheet" class="receipt-sheet" data-format="80" hidden aria-label="Promemoria di acquisto non fiscale">
+      <div class="receipt-border-top"></div>
+      <div class="receipt-logo" aria-hidden="true">✦</div>
+      <h1>Inventía</h1>
+      <p class="tagline">L'arte di creare emozioni</p>
+      <p class="receipt-kind">PROMEMORIA DI ACQUISTO</p>
+      <p class="not-fiscal">NON FISCALE</p>
+      <p id="demo-watermark" class="demo-watermark" hidden>SIMULAZIONE DEMO</p>
+
+      <div class="receipt-meta">
+        <div><span>Riferimento</span><strong id="reference">—</strong></div>
+        <div><span>Data e ora</span><strong id="date-time">—</strong></div>
+        <div><span>Mercatino</span><strong id="market">—</strong></div>
+      </div>
+
+      <div class="section-title">ARTICOLI ACQUISTATI</div>
+      <table class="items-table">
+        <thead><tr>
+          <th scope="col">Descrizione</th>
+          <th scope="col" class="number">Qtà</th>
+          <th scope="col" class="number">Totale</th>
+        </tr></thead>
+        <tbody id="receipt-lines"></tbody>
+      </table>
+      <div class="receipt-totals">
+        <div><span>Subtotale</span><span id="subtotal">—</span></div>
+        <div id="discount-wrap" hidden><span>Sconti applicati</span><span id="discount">—</span></div>
+        <div class="amount"><strong>TOTALE PAGATO</strong><strong id="total">—</strong></div>
+        <div><span>Pagamento</span><strong id="payment">—</strong></div>
+        <div id="cash-wrap" hidden><span>Contanti ricevuti</span><span id="cash-given">—</span></div>
+        <div id="change-wrap" hidden><span>Resto</span><span id="change">—</span></div>
+      </div>
+      <p class="receipt-status" id="receipt-status">—</p>
+      <div class="thanks">Grazie per il tuo acquisto!<span>Creato con cura, pensato per te.</span></div>
+      <footer>
+        Questo è soltanto un promemoria di cortesia.
+        <strong>Non sostituisce il documento commerciale, la ricevuta fiscale o la fattura.</strong>
+        <span class="footer-brand">Inventía · L'arte di creare emozioni</span>
+      </footer>
+    </article>
+  </main>
+
+  <script type="module" src="./js/ricevuta.js"></script>
+</body>
+</html>

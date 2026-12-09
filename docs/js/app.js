@@ -15,6 +15,7 @@ import { createApiClient, isValidAppsScriptUrl } from './api.js';
 import { DEMO_DATASET } from './demo-data.js';
 import { buildQrSvg } from './labels.js';
 import { saveQueueBackup, readQueueBackup } from './offline-vault.js';
+import { buildReceipt, saveReceipt, readReceipts, receiptStatus, confirmReceiptLines, voidReceiptLines, clearDemoReceipts } from './receipts.js';
 
 const DEMO_FLAG_KEY = 'm3d_pos_demo_mode_v1';
 const DEMO_BACKUP_KEY = 'm3d_pos_demo_previous_state_v1';
@@ -48,7 +49,8 @@ const uiState = {
   demoMode: false,
   demoScanIndex: 0,
   checkoutMode: null,
-  lastOfflineBackupOk: null
+  lastOfflineBackupOk: null,
+  lastReceiptId: null
 };
 
 /* ============================================================================
@@ -94,6 +96,61 @@ function formatEur(val) {
 function formatDateIt(isoDate) {
   const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : String(isoDate || '');
+}
+
+/* Ricevute locali di cortesia: si creano solo DOPO che la vendita è stata incassata.
+ * Lo storico delle ricevute non è sincronizzato tra telefoni, non contiene dati cliente
+ * e non è un sostituto del Registro Vendite / della documentazione fiscale.
+ */
+function receiptHref(id) {
+  return './ricevuta.html?id=' + encodeURIComponent(id);
+}
+
+function renderLastReceiptAction() {
+  const panel = $('last-receipt-card');
+  if (!panel) return;
+  // Solo la vendita appena incassata in questa sessione viene proposta qui.
+  // Le ricevute più vecchie restano disponibili nello Storico, senza ambiguità.
+  const receipt = uiState.lastReceiptId
+    ? readReceipts(localStorage).find(item => item.id === uiState.lastReceiptId &&
+        item.demo === uiState.demoMode &&
+        !['annullata', 'non_verificabile'].includes(receiptStatus(item)))
+    : null;
+  panel.classList.toggle('hidden', !receipt);
+  if (!receipt) return;
+  $('last-receipt-link').href = receiptHref(receipt.id);
+  $('last-receipt-title').textContent = receipt.reference + ' · ' + formatEur(receipt.totalCents / 100);
+  const state = receiptStatus(receipt);
+  $('last-receipt-subtitle').textContent = state === 'in_attesa' || state === 'demo_offline'
+    ? 'Incasso salvato sul telefono · in attesa di sincronizzazione.'
+    : (receipt.demo ? 'Simulazione DEMO' : 'Vendita registrata nel gestionale.');
+}
+
+function rememberReceipt(entries, { cashReceived = null } = {}) {
+  try {
+    const snapshot = buildReceipt(entries, { demo: uiState.demoMode, cashReceived });
+    saveReceipt(localStorage, snapshot);
+    uiState.lastReceiptId = snapshot.id;
+    renderLastReceiptAction();
+    return true;
+  } catch (error) {
+    // Non offrire la ricevuta PRECEDENTE se è fallito il salvataggio attuale.
+    uiState.lastReceiptId = null;
+    renderLastReceiptAction();
+    // L'errore di stampa non può mai ripetere una vendita già incassata.
+    showToast('Vendita incassata, ma copia per la ricevuta non salvata: ' +
+      (error.message || 'archivio locale non disponibile'), 'error');
+    return false;
+  }
+}
+
+function updateReceiptRecords(action, txIds) {
+  try {
+    action(localStorage, txIds);
+    renderLastReceiptAction();
+  } catch (_) {
+    showToast('Ricevuta locale non aggiornata: verifica la vendita prima di ristampare.', 'error');
+  }
 }
 
 let toastTimer = null;
@@ -1164,6 +1221,7 @@ function enableDemoMode({ showFeedback = true } = {}) {
     return false;
   }
   uiState.demoMode = true;
+  uiState.lastReceiptId = null;
   store.clearPendingQueue();
   store.clearCart();
   store.saveCatalogState({
@@ -1179,6 +1237,7 @@ function enableDemoMode({ showFeedback = true } = {}) {
   renderCatalog();
   renderActiveSaleCard();
   renderCartCard();
+  renderLastReceiptAction();
   if (uiState.activeView === 'history') renderHistory();
   if (showFeedback) {
     showToast('Modalità Demo attiva! Prova "Simula QR" o tocca un articolo.', 'success');
@@ -1195,9 +1254,12 @@ function exitDemoMode() {
     localStorage.removeItem(DEMO_BACKUP_KEY);
   } catch (_) {}
   uiState.demoMode = false;
+  uiState.lastReceiptId = null;
   // Queste righe riguardano SOLO eventuali scontrini e code dimostrativi.
   store.clearPendingQueue();
   store.clearCart();
+  try { clearDemoReceipts(localStorage); } catch (_) {}
+  renderLastReceiptAction();
   if (previousState && previousState.catalog &&
       Array.isArray(previousState.catalog.products)) {
     store.saveCatalogState(previousState.catalog);
@@ -1261,7 +1323,8 @@ function applyDemoSales(salesEntries) {
       discount: entry.discount,
       total,
       payment: entry.payment,
-      note: entry.note
+      note: entry.note,
+      txId: entry.txId
     });
   }
 
@@ -1269,6 +1332,7 @@ function applyDemoSales(salesEntries) {
     products,
     recentSales: recentSales.slice(0, 20)
   });
+  updateReceiptRecords(confirmReceiptLines, salesEntries.map(entry => entry.txId));
 }
 
 function handleAddToCart() {
@@ -1378,6 +1442,10 @@ async function handleCheckoutCart(paymentMethod) {
     return;
   }
 
+  // snapshot post-pagamento: include l'intero scontrino e lo sconto ripartito per riga.
+  const paidCash = /contanti/i.test(paymentMethod) ? $('cart-cash-given')?.value : null;
+  rememberReceipt(entries, { cashReceived: paidCash });
+
   const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
   uiState.isRecording = false;
   uiState.rejectedQueueHold = false; // Nuove vendite: riprova la coda, anche se c'erano errori.
@@ -1448,6 +1516,9 @@ async function handleRecordSale(paymentMethod) {
     renderActiveSaleCard();
     return;
   }
+
+  // La ricezione del pagamento è già registrata nella coda prima di offrire la stampa.
+  rememberReceipt([entry]);
 
   const backupOk = uiState.demoMode ? true : await saveOfflineRecoveryCopy();
   uiState.isRecording = false;
@@ -1530,6 +1601,8 @@ async function syncPendingSales({ silentSuccessLabel, expectedBatchCount = 1, si
     ].filter(Boolean);
 
     store.removePendingByTxIds(doneIds);
+    // Solo i txId confermati dal backend possono diventare "registrati" sulla ricevuta.
+    updateReceiptRecords(confirmReceiptLines, doneIds);
     if (rejectedErrors.length) store.markPendingSyncErrors(rejectedErrors);
     const backupOk = await saveOfflineRecoveryCopy();
     store.saveCatalogState({
@@ -1792,6 +1865,7 @@ async function handleUndoRemoteSale(sale) {
     }
     const recentSales = state.recentSales.filter((s) => !(s.row === sale.row && s.code === sale.code));
     store.saveCatalogState({ products, recentSales });
+    if (sale.txId) updateReceiptRecords(voidReceiptLines, [sale.txId]);
     renderCatalog();
     renderHistory();
     showToast(`Demo: vendita ${sale.code} annullata.`, 'success');
@@ -1833,6 +1907,7 @@ async function handleUndoRemoteSale(sale) {
           !(Number(item.row) === Number(sale.row) && item.txId === sale.txId))
       });
     }
+    updateReceiptRecords(voidReceiptLines, [sale.txId]);
     renderCatalog();
     renderHistory();
     showToast(`Vendita ${sale.code} annullata. Scorte in aggiornamento.`, 'success');
@@ -1897,6 +1972,40 @@ function renderHistory() {
           )
         )
       );
+    }
+  }
+
+  // Solo ricevute dei pagamenti incassati dal dispositivo attuale.
+  const receiptsWrap = $('receipt-history-list');
+  if (receiptsWrap) {
+    clearNode(receiptsWrap);
+    const receipts = readReceipts(localStorage).filter(item => item.demo === uiState.demoMode);
+    if (!receipts.length) {
+      receiptsWrap.appendChild(el('div', {
+        className: 'empty-state',
+        text: 'Nessuna ricevuta salvata su questo telefono.'
+      }));
+    } else {
+      for (const receipt of receipts) {
+        const status = receiptStatus(receipt);
+        const invalid = status === 'annullata' || status === 'non_verificabile';
+        const label = status === 'confermata' ? 'Confermata su Google Sheets'
+          : status === 'in_attesa' ? 'Da sincronizzare / verificare'
+          : status === 'annullata' ? 'Annullata: non ristampabile'
+          : status === 'demo' || status === 'demo_offline' ? 'SIMULAZIONE'
+          : 'Stato non verificabile';
+        receiptsWrap.appendChild(el('div', { className: 'sale-log-item receipt-history-item' },
+          el('div', {},
+            el('strong', { text: receipt.reference + ' · ' + formatEur(receipt.totalCents / 100) }),
+            el('div', { className: 'sale-log-meta',
+              text: formatDateIt(receipt.date) + ' · ' + receipt.market +
+                ' · ' + receipt.lines.length + (receipt.lines.length === 1 ? ' voce' : ' voci') }),
+            el('div', { className: invalid ? 'pending-error-copy' : 'receipt-history-state', text: label })
+          ),
+          invalid ? el('span', { className: 'receipt-blocked-label', text: 'Bloccata' })
+            : el('a', { href: receiptHref(receipt.id), className: 'btn btn-secondary btn-sm', text: 'Ristampa' })
+        ));
+      }
     }
   }
 
@@ -2400,6 +2509,7 @@ function init() {
       renderCatalog();
       renderCartCard();
     }
+    renderLastReceiptAction();
     return;
   }
 
@@ -2410,6 +2520,7 @@ function init() {
   renderHeaderAndMarkets();
   renderCatalog();
   renderCartCard();
+  renderLastReceiptAction();
 
   if (navigator.onLine && hasRealConfig) {
     refreshBootstrap({ showFeedback: false });
