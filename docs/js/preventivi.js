@@ -343,3 +343,6 @@ $('print-quote').addEventListener('click', () => {
   window.print();
 });
 resetQuote();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
