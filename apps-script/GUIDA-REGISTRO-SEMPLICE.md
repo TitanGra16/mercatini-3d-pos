@@ -8,7 +8,7 @@
 - **Data A, mercatino B, quantità F, sconto H, pagamento L, note M e ID POS N** sono dati della transazione e non si inventano: restano come li hai inseriti dal quaderno o dal POS.
 - **G e J sono valori fissi**, non VLOOKUP: cambiare il listino in futuro **non cambia i prezzi delle vendite già registrate**. Prezzi e costi effettivi possono essere modificati manualmente finché la riga è aperta; I e K si ricalcolano.
 - Se F cambia e J è ancora un costo automatico, il costo viene adeguato alla nuova quantità. Se J è stato corretto manualmente, non viene sovrascritto dal successivo cambio di quantità.
-- **Codice inesistente**: non modifica gli altri campi; per modifiche singole ripristina il vecchio codice. **Articolo con prezzo assente** (attualmente ART-041): lascia G vuota con un messaggio, non inventa un importo.
+- **Codice inesistente**: non modifica gli altri campi; per modifiche singole ripristina il vecchio codice. **Articolo con prezzo assente**: lascia G vuota con un messaggio, non inventa un importo. Il Catalogo può cambiare e va sempre letto nella sua versione corrente.
 - La Cassa POS registra vendite con valori statici, non con prezzi collegati a formule. L'evento `onEdit` non scatta per scritture via Apps Script/API; la nuova automazione opera sulle modifiche **manuali**, senza cambiare `Code.gs`. <https://developers.google.com/apps-script/guides/triggers/installable>
 
 ## Prima di installare: elimina il precedente automatismo
@@ -30,7 +30,7 @@ Copia di prova già preparata fino alla riga 2000:
 4. Esegui `inventiaRegistroInstalla` per creare i trigger installabili **di modifica e apertura**; autorizza lo script. Chiudi e riapri la copia.
 5. Seleziona un articolo in una **riga di prova della copia**. Esempio: in **C5** scrivi `ART-014`. Devono comparire **D = Orecchini Grinch intero**, **E = Addobbi & Natale**, **G = 5,00 €** e **J = 0,05124 € × quantità** (se F5=1). **I** e **K** si ricalcolano.
 6. Cambia **G5** con il prezzo effettivo del quaderno, es. `3`. I/K devono aggiornarsi; cambiare successivamente `Catalogo!J19` **non deve cambiare G5**.
-7. Prova la modifica di **F5** e un codice con prezzo assente (**ART-041**) su una seconda riga. Verifica che il codice non crei un prezzo inventato.
+7. Prova la modifica di **F5**; se il Catalogo della copia contiene un codice con prezzo mancante (nella copia iniziale era ART-041), verifica che G rimanga vuota e richieda il prezzo reale.
 8. Esegui **`inventiaRegistroTest`** di nuovo: verifica le righe disponibili fino a **2000**.
 9. Quando tutto funziona, **sull'originale** fai un backup recente. Copia **solo il nuovo file** in Apps Script, esegui `inventiaRegistroTest`, poi `inventiaRegistroInstalla`.
 10. **Solo sull'originale, dopo aver installato lo script**, seleziona il menu **Inventía · Registro → Prepara fino a riga 2000**. Lo script allunga TOTALI, i calcoli e gli intervalli dei riepiloghi. È da fare **una sola volta**, e soltanto se il Registro non arriva già a 2000. ATTENZIONE: alcune `Catalogo!M` oggi sono quantità storiche **inserite a mano** e non diventano formule: la sincronizzazione completa di quei conteggi richiede una verifica separata.
@@ -47,10 +47,12 @@ Se vuoi riaggiornare una riga dove il codice già presente non è stato cambiato
 
 ## Congelamento dopo controllo
 
+**Prima di congelare, esegui Inventía · Registro → Controlla codici storici prima di sigillare.** Il controllo non modifica nulla, ma segnala codici che oggi identificano un prodotto diverso da quello registrato. Nel gestionale originale il 9 dicembre sono state rilevate 16 righe di questo tipo, dopo una rinumerazione dei codici Catalogo. Verifica e correggi dal quaderno, senza sostituire automaticamente tutte le vendite.
+
 **Inventía · Registro → Congela vendite revisionate**
 
 - Chiede l'ultima riga verificata (es. 70): sigilla soltanto 5:70 (o la parte ancora aperta dopo un congelamento precedente). **Le righe successive rimangono modificabili**, così la Cassa può continuare a registrare vendite.
-- Verifica che **ogni riga da congelare** abbia codice, data, mercato, nome, categoria, quantità, prezzo, incasso, costo, margine e pagamento; che **incasso e margine siano coerenti**. Non certifica la corrispondenza col quaderno: quella è la tua conferma.
+- Verifica che **ogni riga da congelare** abbia codice, data, mercato, nome, categoria, quantità, prezzo, incasso, costo, margine e pagamento; che **il codice corrisponda a nome e categoria nel Catalogo attuale**; che **incasso e margine siano coerenti**. Non certifica la corrispondenza col quaderno: quella è la tua conferma.
 - Prima della sigillatura crea **una copia Google Drive indipendente** del file.
 - Conserva una copia dei **valori A:N** in una scheda nascosta `_INVENTIA_REGISTRO_SIGILLATO` con data di chiusura.
 - Sostituisce le formule I e K del periodo congelato con **importi numerici fissi**, proteggendo le righe A:N. Il trigger prova a ripristinare dai valori archiviati modifiche accidentali, anche se il proprietario ignora una protezione.
