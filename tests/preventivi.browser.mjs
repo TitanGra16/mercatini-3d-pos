@@ -96,6 +96,50 @@ try {
   await page.waitForFunction(() => document.getElementById('client-name').value === 'Cliente di prova');
   assert.equal(await page.locator('#client-name').inputValue(), 'Cliente di prova');
   assert.equal(normalizeSpace(await page.locator('#p-total').innerText()), '25,00 €');
+  // Da un preventivo già caricato: pagamento INTERO, nessun acconto,
+  // copia fedele di articoli/extra/prezzi nella ricevuta di cortesia.
+  await page.locator('#open-quote-receipt').click();
+  await page.locator('#quote-receipt-panel').waitFor({state:'visible'});
+  assert.equal(normalizeSpace(await page.locator('#quote-receipt-order-total').innerText()), '25,00 €');
+  assert.equal(await page.locator('#quote-receipt-paid').count(),0);
+  await page.locator('#create-quote-receipt').click();
+  assert.match(await page.locator('#status-message').innerText(),/Conferma/);
+  await page.locator('#quote-receipt-cash').fill('30');
+  await page.locator('#quote-receipt-confirmed').check();
+  await page.locator('#create-quote-receipt').click();
+  await page.waitForURL(/ricevuta\.html\?id=quote_/);
+  await page.locator('#receipt-sheet').waitFor({state:'visible'});
+  assert.equal(normalizeSpace(await page.locator('#total').innerText()),'25,00 €');
+  assert.equal(normalizeSpace(await page.locator('#change').innerText()),'5,00 €');
+  assert.equal(await page.locator('#source-quote-number').innerText(),'P-001');
+  assert.equal(await page.locator('#quote-client-name').innerText(),'Cliente di prova');
+  assert.match(await page.locator('#receipt-lines').innerText(),/Pacchetto regalo/);
+  assert.match(await page.locator('#receipt-status').innerText(),/manualmente/);
+  assert.doesNotMatch(await page.locator('#receipt-sheet').innerText(),/Costo interno|Margine stimato|9,00 €/);
+  assert.equal(await page.locator('#manual-balance-wrap').count(),0);
+  const quoteReceipts = await page.evaluate(() => JSON.parse(localStorage.getItem('m3d_pos_receipts_v1')||'[]'));
+  assert.equal(quoteReceipts.length,1);
+  assert.equal(quoteReceipts[0].paidCents,quoteReceipts[0].totalCents);
+  assert.equal(quoteReceipts[0].remainingCents,0);
+  assert.equal(quoteReceipts[0].lines.length,3);
+  assert.ok(!JSON.stringify(quoteReceipts[0]).includes('internalCost'));
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('m3d_pos_pending_queue_v1')||'[]').length),0);
+  const originalId = quoteReceipts[0].id;
+
+  // Una nuova richiesta con lo stesso preventivo ristampa la ricevuta esistente.
+  await page.goto(base+'/preventivi.html',{waitUntil:'networkidle'});
+  await page.locator('#import-quote').setInputFiles({
+    name:'bozza.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(draft))
+  });
+  await page.waitForFunction(() => document.getElementById('client-name').value === 'Cliente di prova');
+  await page.locator('#open-quote-receipt').click();
+  await page.locator('#quote-receipt-confirmed').check();
+  await page.locator('#create-quote-receipt').click();
+  await page.waitForURL(/ricevuta\.html\?id=quote_/);
+  const receiptsAgain = await page.evaluate(() => JSON.parse(localStorage.getItem('m3d_pos_receipts_v1')||'[]'));
+  assert.equal(receiptsAgain.length,1);
+  assert.equal(receiptsAgain[0].id,originalId);
+
   assert.equal(exceptions.length, 0, 'Errori JavaScript: ' + exceptions.join('; '));
   assert.deepEqual(externalRequests, [], 'Sono partite richieste esterne');
   console.log('Preventivi: stampa, totali, privacy e salvataggio bozza OK.');
