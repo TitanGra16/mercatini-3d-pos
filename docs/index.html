@@ -232,9 +232,10 @@
 
         <details id="single-sale-details" class="single-sale-details">
           <summary>Vuoi vendere soltanto questo articolo?</summary>
-          <p id="pay-section-label" class="pay-section-label">Scegli come è stato pagato questo articolo.</p>
-          <div id="payment-primary" class="payment-grid"></div>
-          <div id="payment-secondary" class="payment-secondary"></div>
+          <p id="pay-section-label" class="pay-section-label">Solo se NON vuoi aggiungere questo articolo allo scontrino.</p>
+          <button id="btn-single-checkout" type="button" class="btn btn-secondary btn-block">Paga questo articolo soltanto</button>
+          <div id="payment-primary" class="payment-grid hidden" aria-hidden="true"></div>
+          <div id="payment-secondary" class="payment-secondary hidden" aria-hidden="true"></div>
         </details>
       </div>
 
