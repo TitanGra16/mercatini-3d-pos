@@ -1793,13 +1793,22 @@ async function handleUndoRemoteSale(sale) {
 
 function renderHistory() {
   const queue = store.getPendingQueue();
+  const summary = store.getPendingSummary();
   const pendingWrap = $('pending-list');
   clearNode(pendingWrap);
 
   $('pending-subtitle').textContent = queue.length === 0
-    ? 'Tutte le vendite sono sincronizzate'
-    : `${queue.length} vendite in attesa di invio`;
+    ? 'Nessun incasso in sospeso su questo telefono'
+    : `${queue.length} righe di vendita ancora da sincronizzare`;
+  $('pending-money-amount').textContent = formatEur(summary.total);
+  $('pending-money-detail').textContent = summary.sales
+    ? `${summary.pieces} pezzi · ${summary.sales} righe · ${summary.errors} con errore da verificare`
+    : 'Nessun incasso da sincronizzare su questo dispositivo.';
+  $('pending-reconciliation-message').textContent = summary.errors
+    ? 'ATTENZIONE: alcune vendite già incassate sono state rifiutate dal server. Restano salvate qui: esporta una copia e verifica gli errori.'
+    : 'Ogni incasso resta sul telefono finché Google Sheets non lo conferma. Non cancellare i dati dell’app.';
   $('btn-sync-now').disabled = queue.length === 0 || uiState.isSyncing;
+  $('btn-export-pending').disabled = queue.length === 0;
 
   if (queue.length === 0) {
     pendingWrap.appendChild(el('div', { className: 'empty-state', text: 'Nessuna vendita in coda offline.' }));
@@ -1817,20 +1826,14 @@ function renderHistory() {
             el('div', {
               className: 'sale-log-meta',
               text: `Qtà ${item.qty} · ${item.payment}${total !== null ? ' · ' + formatEur(total) : ''}${item.market ? ' · ' + item.market : ''}${item.note ? ' · ' + item.note : ''}`
+            }),
+            el('div', {
+              className: item.syncError ? 'pending-error-copy' : 'pending-wait-copy',
+              text: item.syncError
+                ? 'DA VERIFICARE · '+item.syncError
+                : 'INCASSATA · attende conferma Google Sheets'
             })
-          ),
-          el('button', {
-            type: 'button',
-            className: 'undo-btn',
-            text: 'Rimuovi',
-            onClick: () => {
-              store.removePendingByTxIds([item.txId]);
-              renderPendingBadges();
-              renderCatalog();
-              renderHistory();
-              showToast('Vendita rimossa dalla coda locale.');
-            }
-          })
+          )
         )
       );
     }
@@ -1922,6 +1925,9 @@ function bindEvents() {
   $('btn-refresh-catalog').addEventListener('click', () => refreshBootstrap({ showFeedback: true }));
   $('btn-sync-header').addEventListener('click', () => syncPendingSales());
   $('btn-sync-now').addEventListener('click', () => syncPendingSales());
+  $('offline-queue-banner').addEventListener('click', () => switchView('history'));
+  $('btn-export-pending').addEventListener('click', exportPendingSales);
+  $('btn-recover-pending').addEventListener('click', () => void recoverPendingSales());
 
   const btnModeSingle = $('btn-mode-single');
   if (btnModeSingle) {
@@ -2303,6 +2309,8 @@ function registerServiceWorker() {
 }
 
 function init() {
+  // Gli errori rifiutati sono persistenti: non creare retry infiniti dopo un riavvio.
+  uiState.rejectedQueueHold = store.getPendingSummary().errors > 0;
   bindEvents();
   registerServiceWorker();
   renderNetworkStatus();
