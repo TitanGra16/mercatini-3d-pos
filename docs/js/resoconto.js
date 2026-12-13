@@ -66,6 +66,7 @@ async function load(){
     const cfg=store.getSettings();
     data=await api.fetchMarketReport(cfg.apiUrl,cfg.pin);
     if(isDemo())throw Error('Modalità Demo attiva: nessun dato reale visualizzato.');
+    if(!navigator.onLine)throw Error('Offline: riconnettiti per aggiornare il resoconto.');
     const options=[node('option','Tutti i mercatini')];options[0].value='all';
     data.markets.forEach((market,i)=>{const option=node('option',market.name||'Mercatino non attribuito');option.value=String(i);options.push(option);});
     select.replaceChildren(...options);
