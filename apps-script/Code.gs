@@ -68,6 +68,10 @@ function doGet(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = String(params.action || 'bootstrap').trim();
 
+    if (action === 'marketReport') {
+      return jsonResponse_({ok:true,schema:CONFIG.API_SCHEMA,marketReportVersion:1,action:'marketReport',timestamp:new Date().toISOString(),...readMarketReport_(ss)});
+    }
+
     if (action === 'ping') {
       return jsonResponse_({
         ok: true,
@@ -76,6 +80,7 @@ function doGet(e) {
         txLedgerVersion: isTxLedgerReady_(ss) ? 1 : 0,
         fastUndoVersion: isTxLedgerReady_(ss) ? 1 : 0,
         paidSaleReconciliationVersion: 1,
+        marketReportVersion: 1,
         spreadsheetName: ss.getName(),
         timestamp: new Date().toISOString()
       });
@@ -1413,4 +1418,70 @@ function inventiaCongelaStoricoVendite() {
     props.setProperty(marker,JSON.stringify({sheetId:sheet.getSheetId(),at:new Date().toISOString(),count:filled}));
     ui.alert('Storico congelato. Controlla che incassi e costi coincidano con il backup.');
   } finally { lock.releaseLock(); }
+}
+
+
+// Resoconto: sola lettura, nessuna modifica alle celle o ai dati storici.
+function buildMarketReport_(sales, events, costs, methods) {
+  const clean=v=>String(v==null?'':v).trim();
+  const number=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
+  const money=v=>Math.round((v+Number.EPSILON)*100)/100;
+  const key=v=>clean(v).toUpperCase();
+  const costMap=new Map(), duplicateCosts=new Set();
+  for(const r of costs){const c=key(r[6]);if(!c)continue;if(costMap.has(c))duplicateCosts.add(c);costMap.set(c,number(r[2]));}
+  const labels=[...new Set(methods.map(clean).filter(Boolean))];
+  const eventMap=new Map();
+  function bucket(name){
+    if(!eventMap.has(name))eventMap.set(name,{name,date:'',place:'',eventRows:0,articleIncome:0,fishingIncome:0,registeredCost:0,placeCost:0,extraCost:0,prizeCost:0,qty:0,lines:0,discount:0,missingHistorical:0,zeroHistorical:0,missingPrize:0,invalid:0,missingTechnicalQty:0,uncoveredIncome:0,technicalCost:0,payments:new Map(labels.map(x=>[x,0])),unattributed:0,products:new Map()});
+    return eventMap.get(name);
+  }
+  for(const r of events){const name=clean(r[0]);if(!name)continue;const b=bucket(name);b.eventRows++;if(b.eventRows===1){b.date=clean(r[1]);b.place=clean(r[2]);}else{b.date='Più date';b.place='Più righe evento';}
+    for(const [prop,i] of [['placeCost',3],['extraCost',4],['fishingIncome',12],['prizeCost',13]]){const n=number(r[i]);if(n===null&&clean(r[i])!=='')b.invalid++;else if(n!==null){if(n<0)b.invalid++;b[prop]+=n;}}
+    if((number(r[12])||0)>0&&number(r[13])===null)b.missingPrize++;
+  }
+  for(const r of sales){
+    const c=key(r[2]);if(!/^ART-/.test(c))continue;
+    const b=bucket(clean(r[1]));const q=number(r[5]), income=number(r[8]), historic=number(r[9]), discount=number(r[7]);
+    if(q===null||q<=0||!Number.isInteger(q)||income===null||income<0){b.invalid++;continue;}
+    if(discount===null&&clean(r[7])!==''||discount!==null&&discount<0)b.invalid++;
+    b.qty+=q;b.lines++;b.articleIncome+=income;b.discount+=discount||0;
+    if(historic===null||historic<0)b.missingHistorical+=q;else{b.registeredCost+=historic;if(historic===0)b.zeroHistorical+=q;}
+    const pay=labels.find(x=>key(x)===key(r[11]));if(pay)b.payments.set(pay,b.payments.get(pay)+income);else b.unattributed+=income;
+    let p=b.products.get(c);if(!p){const candidate=costMap.get(c);p={code:c,name:clean(r[3])||c,qty:0,income:0,unitCost:!duplicateCosts.has(c)&&candidate!=null&&candidate>0?candidate:null};b.products.set(c,p);}
+    p.qty+=q;p.income+=income;
+  }
+  const groups=[...eventMap.values()];
+  function summarize(selected){
+    const r={articleIncome:0,fishingIncome:0,registeredCost:0,placeCost:0,extraCost:0,prizeCost:0,qty:0,lines:0,discount:0,missingHistorical:0,zeroHistorical:0,missingPrize:0,invalid:0,missingTechnicalQty:0,uncoveredIncome:0,technicalCost:0,unattributed:0};
+    const products=new Map(), payments=new Map(labels.map(x=>[x,0]));
+    for(const b of selected){
+      for(const k of Object.keys(r))r[k]+=b[k]||0;
+      for(const [k,v] of b.payments)payments.set(k,(payments.get(k)||0)+v);
+      for(const p of b.products.values()){const a=products.get(p.code)||{...p,qty:0,income:0};a.qty+=p.qty;a.income+=p.income;products.set(p.code,a);}
+    }
+    const items=[...products.values()].map(p=>{
+      if(p.unitCost===null){r.missingTechnicalQty+=p.qty;r.uncoveredIncome+=p.income;return {...p,technicalCost:null,margin:null};}
+      const total=p.qty*p.unitCost;r.technicalCost+=total;return {...p,technicalCost:total,margin:p.income-total};
+    }).sort((a,b)=>b.income-a.income||a.code.localeCompare(b.code));
+    r.totalIncome=money(r.articleIncome+r.fishingIncome);r.expenses=r.placeCost+r.extraCost+r.prizeCost;
+    r.historicalProfit=r.totalIncome-r.registeredCost-r.expenses;
+    r.historicalMargin=r.totalIncome>0?r.historicalProfit/r.totalIncome:null;
+    r.technicalProfit=r.missingTechnicalQty||r.missingPrize||r.invalid?null:r.totalIncome-r.technicalCost-r.expenses;
+    r.payments=[...payments].map(([label,amount])=>({label,amount:money(amount)}));r.products=items;
+    r.unattributed=money(r.unattributed);return r;
+  }
+  return {all:summarize(groups),markets:groups.map(b=>({name:b.name,date:b.date,place:b.place,eventRows:b.eventRows,report:summarize([b])})).sort((a,b)=>a.name.localeCompare(b.name))};
+}
+
+function readMarketReport_(ss) {
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(10000))throw new Error('Vendite in sincronizzazione: riprova fra poco.');
+  try {
+    const sales=getRequiredSheet_(ss,CONFIG.SHEET_VENDITE), events=getRequiredSheet_(ss,CONFIG.SHEET_MERCATINI), costs=getRequiredSheet_(ss,'Costi Mercatino');
+    const salesEnd=findTotalRow_(sales,CONFIG.VENDITE_START_ROW,CONFIG.VENDITE_TOTAL_LABEL), eventEnd=findTotalRow_(events,CONFIG.MERCATINI_START_ROW,CONFIG.MERCATINI_TOTAL_LABEL);
+    if(salesEnd<CONFIG.VENDITE_START_ROW||eventEnd<CONFIG.MERCATINI_START_ROW)throw new Error('Riga TOTALI non trovata: resoconto non disponibile.');
+    const read=(sheet,start,end,width)=>end>=start?sheet.getRange(start,1,end-start+1,width).getValues():[];
+    const eventRows=read(events,CONFIG.MERCATINI_START_ROW,eventEnd-1,14).map(r=>{r[1]=formatSpreadsheetDate_(ss,r[1]);return r;});
+    return buildMarketReport_(read(sales,CONFIG.VENDITE_START_ROW,salesEnd-1,12),eventRows,read(costs,5,costs.getLastRow(),7),readPaymentMethods_(ss));
+  } finally {lock.releaseLock();}
 }
