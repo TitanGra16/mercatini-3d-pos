@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'">
+  <meta name="theme-color" content="#2F767C">
+  <title>Inventía — Resoconto mercatino</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./resoconto.css">
+</head>
+<body>
+  <header class="topbar"><div class="topbar-inner">
+    <div class="brand"><div class="brand-text"><h1 class="brand-title">Inventía</h1><span class="brand-market">Resoconto mercatino</span></div></div>
+    <a class="btn btn-secondary btn-sm" href="./index.html">Torna alla cassa</a>
+  </div></header>
+  <main class="report-shell">
+    <section class="card">
+      <h2 class="card-title">Resoconto mercatino</h2>
+      <p>Vendite registrate in Google Fogli. Scegli un mercatino oppure tutti gli eventi.</p>
+      <div class="report-controls">
+        <label for="market-report-select">Mercatino</label>
+        <select id="market-report-select" disabled><option value="all">Tutti i mercatini</option></select>
+        <button id="report-refresh" type="button" class="btn btn-primary">Aggiorna resoconto</button>
+      </div>
+      <p id="report-status" role="status" aria-live="polite">Caricamento…</p>
+      <p id="report-queue" class="report-note"></p>
+    </section>
+    <div id="report-results" hidden>
+      <section class="card"><h2 class="card-title" id="report-event">Riepilogo</h2><p id="report-event-details"></p>
+        <dl id="report-kpis" class="report-kpis"></dl>
+        <p id="report-quality" class="report-note"></p>
+      </section>
+      <section class="card"><h2 class="card-title">Vendite e spese</h2><dl id="report-expenses" class="report-list"></dl>
+        <p>Il totale delle spese include posto, extra e premi pesca. In “Tutti” sono comprese anche le spese degli eventi futuri già registrate.</p>
+      </section>
+      <section class="card"><h2 class="card-title">Incassi articoli per pagamento</h2><dl id="report-payments" class="report-list"></dl><p>Gli incassi pesca sono esclusi dalla ripartizione: il foglio non registra qui i relativi metodi di pagamento.</p></section>
+      <section class="card"><h2 class="card-title">Qualità dei costi tecnici</h2><dl id="report-technical" class="report-list"></dl><p>Costi tecnici proposti, da verificare; non sostituiscono i costi storici.</p></section>
+      <section class="card"><h2 class="card-title">Articoli venduti</h2><p>Ordinati per incasso. Sono inclusi anche i codici storici non più nel catalogo.</p><div id="report-products"></div></section>
+    </div>
+  </main>
+  <script type="module" src="./js/resoconto.js"></script>
+</body>
+</html>
