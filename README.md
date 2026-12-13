@@ -111,3 +111,15 @@ Lighthouse precedente: **Prestazioni 92, Accessibilità 94, Best practice 100, S
 **Limiti della piattaforma:** GitHub Pages gestisce i propri header `Cache-Control` (~10 minuti) e non permette di impostare liberamente header di sicurezza HTTP (COOP, `frame-ancestors`, HSTS, Trusted Types come header). Nessuna di queste segnalazioni è risolta con un meta tag o una falsa configurazione; per avere controllo completo servirebbe un host/CDN differente. La PWA usa già CSP meta restrittiva, HTTPS e cache offline propria. L'audit sperimentale «Navigazione agentica» non è una necessità di una Cassa privata.
 
 La percentuale Lighthouse resta indicativa: non dichiarare un punteggio aggiornato finché non viene eseguito un nuovo audit pubblico.
+
+
+## Resoconto mercatino (v21)
+
+Da Cassa o Storico, aprire **Resoconto mercatino**. È una lettura del Registro Vendite completo fino alla riga TOTALI, non delle ultime 20 vendite. Seleziona un evento o tutti. I costi storici sono distinti dai costi tecnici proposti in Costi Mercatino; i costi mancanti non vengono trasformati in costi tecnici zero. Le vendite in coda locale non sono aggiunte ai totali; sincronizzare tutti i dispositivi prima della chiusura. La pagina non legge dati reali in Demo, non conserva copie del resoconto offline e non modifica il foglio.
+
+### Rilascio controllato
+1. Eseguire `node --test tests/*.test.mjs` e la suite browser della PR; nessun merge con test falliti o non completati.
+2. Salvare una copia del foglio e del progetto Apps Script; provare il nuovo Code.gs su una copia collegata, con un deployment e un PIN di test. Non eseguire funzioni di riparazione o migrazione: il resoconto è in sola lettura.
+3. Verificare che il ping restituisca `marketReportVersion:1`. Controllare i totali contro Resoconto Mercatino nel foglio, per un evento con vendite, uno senza vendite, uno con pesca, e TUTTI. Verificare anche la cassa, lo storico e un annullamento su dati di prova.
+4. Solo dopo esito positivo, aggiornare Code.gs nel progetto Apps Script reale mantenendo URL, PIN, Magazzino.gs, dati e formule; pubblicare una nuova versione del deployment esistente.
+5. Verificare il ping reale, poi unire la PR in Main e verificare GitHub Pages da smartphone. Se necessario ripristinare il deployment Apps Script e il precedente commit della PWA. Un backend precedente viene riconosciuto dalla pagina senza mostrare totali parziali.

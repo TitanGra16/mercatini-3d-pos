@@ -80,6 +80,23 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     return res;
   }
 
+  async function fetchMarketReport(apiUrl, pin) {
+    const cfg = ensureConfig(apiUrl, pin);
+    const handshake = await ping(apiUrl, pin);
+    if (handshake.marketReportVersion !== 1) {
+      throw new Error('Resoconto non ancora attivo: aggiornare il deployment Apps Script.');
+    }
+    const target = `${cfg.url}?pin=${encodeURIComponent(cfg.pin)}&action=marketReport`;
+    const res = await requestWithTimeout(target, { method: 'GET', cache: 'no-store' });
+    if (res.schema !== API_SCHEMA || res.marketReportVersion !== 1 ||
+        res.action !== 'marketReport' || !Array.isArray(res.markets) || !res.all ||
+        !Array.isArray(res.all.products) || !Array.isArray(res.all.payments) ||
+        res.markets.some(m => !m.report || !Array.isArray(m.report.products) || !Array.isArray(m.report.payments))) {
+      throw new Error('Risposta resoconto non compatibile. Nessun dato visualizzato.');
+    }
+    return res;
+  }
+
   async function fetchBootstrap(apiUrl, pin) {
     const cfg = ensureConfig(apiUrl, pin);
     await ping(apiUrl, pin);
@@ -176,6 +193,7 @@ export function createApiClient({ fetchFn, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
   return {
     ping,
     fetchBootstrap,
+    fetchMarketReport,
     recordSales,
     undoSale,
     undoSaleFast,

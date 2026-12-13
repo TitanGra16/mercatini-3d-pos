@@ -173,6 +173,55 @@ try {
   assert.deepEqual(pageErrors,[]);
   console.log('PASS: conferma sincronizzazione Demo, coda azzerata solo dopo registrazione');
   console.log('BROWSER E2E: 11 CONTROLLI SUPERATI');
+
+  // Resoconto: nuovo contesto, credenziali fittizie, nessun accesso al foglio reale.
+  const reportCtx=await browser.newContext({viewport:{width:320,height:740},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  try {
+    const reportPage=await reportCtx.newPage();
+    const errors=[];
+    reportPage.on('pageerror',err=>errors.push(err.message));
+    const fake={articleIncome:30,fishingIncome:0,totalIncome:30,historicalProfit:13.2,historicalMargin:.44,qty:5,lines:4,discount:1,registeredCost:1.8,placeCost:15,extraCost:0,prizeCost:0,expenses:15,missingTechnicalQty:3,uncoveredIncome:23,technicalCost:1.799894,technicalProfit:null,missingHistorical:0,zeroHistorical:3,missingPrize:0,invalid:0,unattributed:0,payments:[{label:'Contanti',amount:18},{label:'POS / Carta',amount:12}],products:[{code:'ART-013',name:'<img src=x onerror=alert(1)>',qty:2,income:7,unitCost:.899947,technicalCost:1.799894,margin:5.200106}]};
+    let version=1,requests=0;
+    await reportCtx.route('https://script.google.com/**',route=>{
+      requests++;
+      const action=new URL(route.request().url()).searchParams.get('action');
+      const common={ok:true,schema:'inventia-pos-v2',marketReportVersion:version};
+      const response=action==='ping'?common:{...common,action:'marketReport',timestamp:'2026-12-13T14:00:00Z',all:{...fake,totalIncome:50},markets:[{name:'Evento A',date:'2026-12-13',place:'Test',eventRows:1,report:fake}]};
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify(response)});
+    });
+    await reportPage.addInitScript(()=>{
+      if(localStorage.getItem('report-test-initialized'))return;
+      localStorage.setItem('report-test-initialized','1');
+      localStorage.setItem('m3d_pos_settings_v1',JSON.stringify({apiUrl:'https://script.google.com/macros/s/FAKE_REPORT/exec',pin:'TEST',activeMarket:'Evento A'}));
+      localStorage.setItem('m3d_pos_pending_queue_v1',JSON.stringify([{txId:'fake-report',market:'Evento A',qty:1,unitPrice:3,discount:0}]));
+    });
+    await reportPage.goto(base+'/resoconto.html');
+    await reportPage.locator('#report-results').waitFor({state:'visible'});
+    assert.match(await reportPage.locator('#report-kpis').textContent(),/30,00/);
+    assert.match(await reportPage.locator('#report-kpis').textContent(),/13,20/);
+    assert.match(await reportPage.locator('#report-queue').textContent(),/3,00/);
+    assert.match(await reportPage.locator('#report-technical').textContent(),/N\/D/);
+    assert.equal(await reportPage.locator('#report-products img').count(),0);
+    await reportPage.locator('#market-report-select').selectOption('all');
+    assert.match(await reportPage.locator('#report-kpis').textContent(),/50,00/);
+    assert.equal(await reportPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+3),true);
+    version=0;await reportPage.locator('#report-refresh').click();
+    await reportPage.waitForFunction(()=>document.getElementById('report-status').textContent.includes('non ancora attivo'));
+    assert.equal(await reportPage.locator('#report-results').isVisible(),false);
+    version=1;await reportPage.locator('#report-refresh').click();
+    await reportPage.locator('#report-results').waitFor({state:'visible'});
+    await reportCtx.setOffline(true);
+    await reportPage.waitForFunction(()=>document.getElementById('report-status').textContent.includes('Offline'));
+    assert.equal(await reportPage.locator('#report-results').isVisible(),false);
+    await reportCtx.setOffline(false);
+    await reportPage.evaluate(()=>localStorage.setItem('m3d_pos_demo_mode_v1','1'));
+    const beforeDemo=requests;
+    await reportPage.locator('#report-refresh').click();
+    await reportPage.waitForFunction(()=>document.getElementById('report-status').textContent.includes('Demo'));
+    assert.equal(requests,beforeDemo,'Demo non deve inviare richieste reali');
+    assert.deepEqual(errors,[]);
+    console.log('PASS: resoconto mobile, filtri, coda separata, costi N/D, XSS, backend precedente, offline, Demo');
+  } finally {await reportCtx.close();}
 } finally {
   await browser.close();
   await new Promise(resolve=>server.close(resolve));
